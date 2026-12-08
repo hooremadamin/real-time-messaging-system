@@ -68,5 +68,81 @@ export class ConnectionManager {
     }
 
     /**line70 Associate a connection with a user so messages can be routed to that user's devices. */
+    bindUser(client: Client, userId: string): void {
+        if (client.userId) this.byUser.get(client.userId)?.delete(client.id);
+        client.userId = userId;
+        if(!this.byUser.has(userId)) this.byUser.set(userId, new Set());
+        this.byUser.get(userId)!.add(client.id);
+    }
+
+    isUserOnline(userId: string): boolean {
+        return (this.byUser.get(userId)?.size ?? 0) > 0;
+    }
+    /** Send to one connection. Returns false instead of throwing if the socket is gone. */
+    send(client: Client, payload: Payload): boolean {
+        if (client.socket.readyState !== WebSocket.OPEN) return false;
+        try {
+            client.socket.send(payload);
+            this.metrics.recordOutgoing(Buffer.byteLength(payload));
+            return true;
+        } catch (error){
+            console.error(`send failed to ${client.id.slice(0, 8)}:`, (error as Error).message);
+            return false;
+        }
+    }
+    /** Send to every device of a user. Returns how many devices received it. */
+    sendToUser(userId: string, payload: Payload): number {
+        let delivered = 0;
+        for (const id of this.byUser.get(userId) ?? []){
+            const client = this.clients.get(id);
+            if (client && this.send(client, payload)) delivered++;
+        }
+        return delivered;
+    }
+    broadcast(payload: Payload, exceptId?: string): number {
+        let delivered = 0;
+        for (const client of this.clients.values()) {
+            if (client.id !== exceptId && this.send(client, payload)) delivered++;
+        }
+        return delivered;
+    }
+    onPong(client: Client): void {
+    client.isAlive = true;
+    client.rttMs = Date.now() - client.lastPingAt;
+    this.metrics.recordRtt(client.rttMs);
+    }
+  /**
+   * Every `intervalMs` ping all clients. A client that did not answer the previous
+   * ping is terminated, so a phone that vanished (airplane mode) disappears from the
+   * active-connection count within 2 * intervalMs.
+   */
+  startHeartbeat(intervalMs: number): void {
+    this.heartbeatTimer = setInterval(() => {
+      for (const client of this.clients.values()) {
+        if (!client.isAlive) {
+          console.log(`[!] ${client.id.slice(0, 8)} missed heartbeat, terminating`);
+          client.socket.terminate(); // triggers "close" -> unregister
+          this.unregister(client);
+          continue;
+        }
+        client.isAlive = false;
+        client.lastPingAt = Date.now();
+        try {
+          client.socket.ping();
+        } catch {
+          client.socket.terminate();
+        }
+      }
+    }, intervalMs);
+    this.heartbeatTimer.unref();
+  }
+
+  stopHeartbeat(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+  }
+
+  closeAll(): void {
+    for (const client of this.clients.values()) client.socket.close(1001, "server shutting down");
+  }
 
 }
