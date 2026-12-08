@@ -2,6 +2,12 @@
 import express from "express";
 import http from "http";
 import { WebSocket, WebSocketServer } from "ws";
+import {
+  addClient,
+  removeClient,
+  getActiveConnections,
+  getClients
+} from "./connections/connectionManager.js";
 
 const app = express();
 const PORT = 3000;
