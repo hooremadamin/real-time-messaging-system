@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Messaging Server Dashboard</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c2230; --muted:#6b7385; --accent:#2563eb; --ok:#16a34a; --bad:#dc2626; --line:#e3e6ec; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1218; --card:#1a1f2b; --text:#e8ebf2; --muted:#98a1b5; --accent:#6ea0ff; --line:#2a3142; } }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); padding:16px; }
+  h1 { font-size:1.2rem; margin:0 0 4px; }
+  #status { font-size:.85rem; color:var(--muted); margin-bottom:12px; }
+  #status.live { color:var(--ok); } #status.down { color:var(--bad); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .card .label { font-size:.75rem; color:var(--muted); }
+  .card .value { font-size:1.6rem; font-weight:600; margin-top:2px; }
+  .card.main .value { color:var(--accent); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:.9rem; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; font-size:.75rem; }
+  .wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<h1>Messaging Server Dashboard</h1>
+<div id="status">connecting…</div>
+<div class="grid" id="cards"></div>
+<div class="wrap">
+<table>
+  <thead><tr><th>Connection</th><th>User</th><th>IP address</th><th>Ping RTT</th><th>Connected for</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="5">No clients connected</td></tr></tbody>
+</table>
+</div>
+<script>
+  const fmtMs = (v) => (v === null ? "–" : v.toFixed(1) + " ms");
+  const fmtBytes = (v) => (v >= 1048576 ? (v / 1048576).toFixed(2) + " MB" : v >= 1024 ? (v / 1024).toFixed(1) + " KB" : v + " B");
+  const fmtTime = (s) => (s >= 60 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : s + "s");
+
+  const defs = [
+    ["Active connections", (m) => m.activeConnections, true],
+    ["Peak connections", (m) => m.peakConnections],
+    ["Messages received", (m) => m.messagesReceived],
+    ["Messages transmitted", (m) => m.messagesTransmitted],
+    ["Received rate", (m) => m.inRatePerSec + " msg/s", true],
+    ["Transmission rate", (m) => m.outRatePerSec + " msg/s", true],
+    ["Throughput in", (m) => fmtBytes(m.bytesInPerSec) + "/s"],
+    ["Throughput out", (m) => fmtBytes(m.bytesOutPerSec) + "/s"],
+    ["Avg latency (ping RTT)", (m) => fmtMs(m.avgLatencyMs), true],
+    ["p95 latency", (m) => fmtMs(m.p95LatencyMs)],
+    ["Total disconnects", (m) => m.totalDisconnects],
+    ["Uptime", (m) => fmtTime(m.uptimeSeconds)],
+  ];
+  const cards = document.getElementById("cards");
+  const valueEls = defs.map(([label, , main]) => {
+    const card = document.createElement("div");
+    card.className = "card" + (main ? " main" : "");
+    const l = document.createElement("div"); l.className = "label"; l.textContent = label;
+    const v = document.createElement("div"); v.className = "value"; v.textContent = "–";
+    card.append(l, v); cards.append(card);
+    return v;
+  });
+
+  function render(m) {
+    defs.forEach((d, i) => { valueEls[i].textContent = d[1](m); });
+    const rows = document.getElementById("rows");
+    rows.replaceChildren();
+    if (m.connections.length === 0) {
+      const tr = rows.insertRow(); const td = tr.insertCell(); td.colSpan = 5; td.textContent = "No clients connected";
+    }
+    for (const c of m.connections) {
+      const tr = rows.insertRow();
+      [c.id, c.userId ?? "(anonymous)", c.address, fmtMs(c.rttMs), fmtTime(c.connectedSeconds)]
+        .forEach((text) => { tr.insertCell().textContent = text; });
+    }
+  }
+
+  const status = document.getElementById("status");
+  const source = new EventSource("/api/metrics/stream");
+  source.onmessage = (e) => { status.textContent = "● live (updates every second)"; status.className = "live"; render(JSON.parse(e.data)); };
+  source.onerror = () => { status.textContent = "● disconnected, retrying…"; status.className = "down"; };
+</script>
+</body>
+</html>

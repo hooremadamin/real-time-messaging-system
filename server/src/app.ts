@@ -1,0 +1,62 @@
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { ConnectionManager } from "./connections/connectionManager.js";
+import { defaultConfig, type ServerConfig } from "./config.js";
+import type { MessageHandler } from "./messaging/handler.js";
+import { stubHandler } from "./messaging/stubHandler.js";
+import { Metrics } from "./monitoring/metrics.js";
+import { registerMonitoringRoutes } from "./monitoring/routes.js";
+import { attachSocketServer } from "./socketServer.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// Built React app (Person 3). If present the server also serves it, so phones only need one URL.
+const clientDist = path.resolve(here, "../../client/dist");
+
+export interface RunningServer {
+  port: number;
+  manager: ConnectionManager;
+  metrics: Metrics;
+  stop: () => Promise<void>;
+}
+
+/** Builds and starts the whole server. Used by server.ts and by the automated tests. */
+export async function startServer(
+  config: Partial<ServerConfig> = {},
+  handler: MessageHandler = stubHandler,
+): Promise<RunningServer> {
+  const cfg = { ...defaultConfig, ...config };
+  const app = express();
+  const httpServer = http.createServer(app);
+  const metrics = new Metrics();
+  const manager = new ConnectionManager(metrics);
+
+  registerMonitoringRoutes(app, manager, metrics);
+
+  if (fs.existsSync(clientDist)) {
+    app.use(express.static(clientDist));
+    app.get("/{*splat}", (_req, res) => res.sendFile(path.join(clientDist, "index.html")));
+  } else {
+    app.get("/", (_req, res) => res.send("Messaging server is running. Dashboard: /dashboard"));
+  }
+
+  const wss = attachSocketServer(httpServer, manager, metrics, handler, cfg.maxPayloadBytes);
+  manager.startHeartbeat(cfg.heartbeatMs);
+
+  await new Promise<void>((resolve) => httpServer.listen(cfg.port, "0.0.0.0", resolve));
+  const port = (httpServer.address() as AddressInfo).port;
+
+  const stop = async () => {
+    manager.stopHeartbeat();
+    manager.closeAll();
+    for (const client of manager.list()) client.socket.terminate();
+    wss.close();
+    httpServer.closeAllConnections();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  };
+
+  return { port, manager, metrics, stop };
+}
