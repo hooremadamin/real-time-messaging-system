@@ -3,7 +3,8 @@
 Status:
 - **Done:** Protocol 1 (JSON) and Protocol 2 (custom binary), selectable per connection. Conversations (direct and group), server sequence numbers, offline sync on reconnect, duplicate detection and delivery receipts, all tested.
 - **Temporary until Person 4's database is merged:** messages live in memory and login uses dev tokens.
-- **Still to do:** the client-side module for the React app, and measurements over real Wi-Fi.
+- **Phone side done:** `protocol/src/client.ts`, a module the React app imports. It does the re-sending, reconnecting, sync and duplicate checks for the app.
+- **Still to do:** measurements over real Wi-Fi.
 
 ## Where the protocols sit
 
@@ -17,15 +18,20 @@ Status:
 
 The WebSocket layer moves frames and never looks inside them. A **codec** turns a frame into a `ProtocolMessage` and back. Everything above it works only with `ProtocolMessage` objects.
 
-| File (`server/src/`) | Role |
+The protocol code lives in a top-level `protocol/` folder that **the server and the phone app both import**, so both sides run exactly the same encoder and decoder. It uses only what browsers and Node both have (`Uint8Array`, `DataView`, `TextEncoder`, `crypto.getRandomValues`).
+
+| File | Role |
 |---|---|
-| `protocols/message.ts` | The shared message model: types, builders, validation |
-| `protocols/codec.ts` | The interface both protocols implement: `encode` / `decode` |
-| `protocols/jsonCodec.ts` | Protocol 1: JSON |
-| `protocols/customCodec.ts` | Protocol 2: custom binary |
-| `messaging/protocolHandler.ts` | Picks the protocol, handles each message, stores, forwards, syncs |
-| `storage/types.ts` | What the handler needs from storage and login (`MessageStore`, `Authenticator`) |
-| `storage/memoryStore.ts`, `storage/devAuthenticator.ts` | Temporary in-memory versions, until Person 4's are plugged in |
+| `protocol/src/message.ts` | The shared message model: types, builders, validation |
+| `protocol/src/codec.ts` | The interface both protocols implement: `encode` / `decode` |
+| `protocol/src/jsonCodec.ts` | Protocol 1: JSON |
+| `protocol/src/customCodec.ts` | Protocol 2: custom binary |
+| `protocol/src/client.ts` | The phone side: outbox, retries, reconnect, sync, receipts |
+| `protocol/src/index.ts` | One import for the app |
+| `server/src/protocols/*.ts` | Thin wrappers: the server's copies of the shared codecs, sending binary frames as Node `Buffer`s |
+| `server/src/messaging/protocolHandler.ts` | Picks the protocol, handles each message, stores, forwards, syncs |
+| `server/src/storage/types.ts` | What the handler needs from storage and login (`MessageStore`, `Authenticator`) |
+| `server/src/storage/memoryStore.ts`, `devAuthenticator.ts` | Temporary in-memory versions, until Person 4's are plugged in |
 
 ## The message model (shared by both protocols)
 
@@ -181,29 +187,66 @@ The server decodes each message **once** and encodes it **per recipient**, so ph
 
 | Protocol | Mode | Chat frame sent | Chat frame received | Avg latency | Throughput |
 |---|---|---|---|---|---|
-| JSON | sequential | 177 B | 196 B | 0.052 ms | 18 737 msg/s |
-| Custom | sequential | 97 B | 105 B | 0.056 ms | 17 502 msg/s |
-| JSON | burst | 177 B | 197 B | 16.6 ms | 45 673 msg/s |
-| Custom | burst | 97 B | 105 B | 19.3 ms | 41 815 msg/s |
+| JSON | sequential | 177 B | 196 B | 0.060 ms | 15 033 msg/s |
+| Custom | sequential | 97 B | 105 B | 0.068 ms | 13 634 msg/s |
+| JSON | burst | 177 B | 197 B | 19.6 ms | 49 153 msg/s |
+| Custom | burst | 97 B | 105 B | 23.3 ms | 34 418 msg/s |
 
 - With 64 characters of text the custom frames are about 45–47 % smaller. For short texts the saving is larger: 35 B vs 115 B for `"hi"`.
 - On loopback there is no network, so only processing time counts. There, the built-in `JSON.stringify` / `JSON.parse` keep up with the hand-written binary encoder.
 - Over Wi-Fi every byte takes airtime, so the smaller frames should matter more. Measuring that is the next step.
 
-## Notes for the client (Person 3)
+## Using it in the React app (Person 3)
 
-- **Message ids:** generate them with `crypto.getRandomValues`, not `crypto.randomUUID`. Phones open the app over plain `http://<laptop-IP>`, which browsers do not treat as a secure context, and `randomUUID` only exists in secure contexts.
-- **First frame:** the server's first frame, `{"type":"connected","clientId":…}`, comes from the transport layer (Person 1). It is not a protocol message, and is always a JSON text frame. A client on the custom protocol should ignore text frames.
-- **Binary protocol:** set `socket.binaryType = "arraybuffer"` in the browser.
-- **Bookkeeping:**
-  - Keep the highest `seq` seen, from `chat` and from your own `ack`s, in `localStorage`. Send it as `since` on every reconnect.
-  - Skip a chat whose `id` is already on screen.
-  - Re-send unacked messages with the same `id`.
-  - Send `delivered` after showing messages.
+The app does not build or parse messages itself: `ChatClient` does all of it, including every rule in "Reliable delivery" above.
+
+```ts
+import { ChatClient } from "../../protocol/src/index";
+
+const chat = new ChatClient({
+  url: `ws://${location.hostname}:3000`, // the laptop running the server
+  token,                                 // from the login API
+  protocol: "custom",                    // or "json": a setting in the app
+  storageKey: `chat:${username}`,        // one per account on this phone
+});
+
+chat.on("status", (s) => setStatus(s));                // "connecting" | "online" | "offline"
+chat.on("message", (m) => addToChat(m));               // {id, conversationId, seq, from, text, ts, fromSync}
+chat.on("sent", ({ id, seq }) => markSent(id, seq));
+chat.on("failed", ({ id, reason }) => markFailed(id)); // show a "tap to retry" -> chat.retry(id)
+chat.on("delivered", ({ conversationId, seq, by }) => markDeliveredUpTo(conversationId, seq, by));
+chat.on("error", ({ code }) => { if (code === "UNAUTHORIZED") goToLogin(); });
+window.addEventListener("online", () => chat.reconnectNow());
+chat.connect();
+
+const id = chat.send(conversationId, text); // show it at once as "sending", with this id
+```
+
+- **Show `chat.pending()` when a chat opens.** These are the messages typed but not stored yet, saved across app restarts; they are re-sent automatically.
+- **Order messages by `seq`.** Your own messages get their `seq` in the `sent` event.
+- **Old history** (before this phone's first login) comes from Person 4's history API. The client only brings back what this phone missed.
+- **Message ids:** the client makes them with `crypto.getRandomValues`, because phones open the app over plain `http://<laptop-IP>`, and `crypto.randomUUID` only exists on `https://` pages.
+- **First frame:** the server's first frame, `{"type":"connected",…}`, is the transport's greeting, not a protocol message. The client ignores it.
+- **Vite:** importing from `../../protocol` (outside the app folder) works in Vite's dev server only if that folder is allowed. Set `server.fs.allow` to include the repository root.
 - **Until Person 4's login is connected:** the server accepts the tokens `dev-1` … `dev-4` and creates direct chats for every pair plus a group of all four. It prints the list at start-up.
+
+**How a dead connection is noticed.** A phone in airplane mode often still thinks its connection is open. The client notices in two ways:
+1. When it sends a message and no ack comes within 3 s, it drops the connection, reconnects and re-sends.
+2. The app calls `reconnectNow()` on the browser's `online` event.
+
+After 5 sends with no ack, the message is reported `failed`. It stays in `pending()` until `retry(id)` or `discard(id)`.
+
+**Tested** (`server/tests/client.test.ts`, both protocols, on Node's browser-style `WebSocket` against the real server):
+- chat in order, with sent and delivered receipts;
+- the receiver in airplane mode gets exactly the missed messages back;
+- the sender in airplane mode reconnects and re-sends;
+- a lost ack causes no duplicate;
+- a message is reported failed after the maximum number of sends, and `retry()` works;
+- `NOT_MEMBER` fails at once;
+- messages queued while the app is closed are sent on the next start, without re-downloading old ones;
+- a bad token causes no reconnect loop.
 
 ## Still to do
 
-- A client-side module for the React app: both codecs, retry until ack, reconnect with `since`, de-duplication by `id`.
 - Plug Person 4's PostgreSQL store and JWT login in behind `MessageStore` / `Authenticator`.
 - Comparison: repeated runs over real Wi-Fi, with short and long texts.

@@ -2,11 +2,11 @@
   "name": "messaging-server",
   "version": "1.0.0",
   "description": "Real-Time Client-Server Messaging System",
-  "main": "dist/server.js",
+  "main": "dist/server/src/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js",
+    "start": "node dist/server/src/server.js",
     "test": "tsx --test tests/*.test.ts",
     "bench": "tsx scripts/latency-bench.ts"
   },
