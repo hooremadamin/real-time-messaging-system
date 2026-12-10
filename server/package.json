@@ -8,7 +8,9 @@
     "build": "tsc",
     "start": "node dist/server/src/server.js",
     "test": "tsx --test tests/*.test.ts",
-    "bench": "tsx scripts/latency-bench.ts"
+    "bench": "tsx scripts/latency-bench.ts",
+    "bench:codec": "tsx scripts/codec-bench.ts",
+    "bench:all": "tsx scripts/bench-all.ts"
   },
   "keywords": [],
   "author": "",

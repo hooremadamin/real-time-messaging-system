@@ -1,0 +1,344 @@
+{
+ "label": "loopback",
+ "startedAt": "2026-12-10T16:30:06.565Z",
+ "iterations": 10000,
+ "timedRuns": 5,
+ "rows": [
+  {
+   "message": "hello (200-char JWT)",
+   "jsonBytes": 309,
+   "customBytes": 233,
+   "savingPct": 24.59546925566343,
+   "json": {
+    "encodeOps": 4447607.18733242,
+    "decodeOps": 809493.7426133718,
+    "roundTripOps": 684847.0736484369
+   },
+   "custom": {
+    "encodeOps": 451622.22703955014,
+    "decodeOps": 443146.5175330998,
+    "roundTripOps": 223672.11457381188
+   }
+  },
+  {
+   "message": "hello_ok",
+   "jsonBytes": 166,
+   "customBytes": 48,
+   "savingPct": 71.08433734939759,
+   "json": {
+    "encodeOps": 4232625.074070251,
+    "decodeOps": 907169.3594478037,
+    "roundTripOps": 747054.7367005965
+   },
+   "custom": {
+    "encodeOps": 650309.2220351502,
+    "decodeOps": 357321.51790182124,
+    "roundTripOps": 230609.75525388136
+   }
+  },
+  {
+   "message": "chat 16 chars (client -> server)",
+   "jsonBytes": 129,
+   "customBytes": 49,
+   "savingPct": 62.01550387596899,
+   "json": {
+    "encodeOps": 4862394.242925478,
+    "decodeOps": 1001863.4660467893,
+    "roundTripOps": 830702.7745472349
+   },
+   "custom": {
+    "encodeOps": 739284.077299585,
+    "decodeOps": 506742.20503800316,
+    "roundTripOps": 300656.9354038545
+   }
+  },
+  {
+   "message": "chat 64 chars (client -> server)",
+   "jsonBytes": 177,
+   "customBytes": 97,
+   "savingPct": 45.19774011299435,
+   "json": {
+    "encodeOps": 4495998.561282996,
+    "decodeOps": 953334.2866676492,
+    "roundTripOps": 786553.0884007991
+   },
+   "custom": {
+    "encodeOps": 476580.8185751779,
+    "decodeOps": 491224.2782686933,
+    "roundTripOps": 241895.8831739463
+   }
+  },
+  {
+   "message": "chat 512 chars (client -> server)",
+   "jsonBytes": 625,
+   "customBytes": 545,
+   "savingPct": 12.8,
+   "json": {
+    "encodeOps": 2905287.6234754855,
+    "decodeOps": 634384.9320890717,
+    "roundTripOps": 520689.60130798235
+   },
+   "custom": {
+    "encodeOps": 323129.9661036685,
+    "decodeOps": 418578.1736597087,
+    "roundTripOps": 182356.29867773433
+   }
+  },
+  {
+   "message": "chat 4096 chars (client -> server)",
+   "jsonBytes": 4209,
+   "customBytes": 4129,
+   "savingPct": 1.900688999762414,
+   "json": {
+    "encodeOps": 657237.4993427388,
+    "decodeOps": 168910.92988845374,
+    "roundTripOps": 134376.09180574652
+   },
+   "custom": {
+    "encodeOps": 79229.5088721207,
+    "decodeOps": 185034.07402473452,
+    "roundTripOps": 55475.516712831944
+   }
+  },
+  {
+   "message": "chat 16 chars Arabic (client -> server)",
+   "jsonBytes": 140,
+   "customBytes": 60,
+   "savingPct": 57.14285714285714,
+   "json": {
+    "encodeOps": 3268614.7610641583,
+    "decodeOps": 957606.7492124048,
+    "roundTripOps": 740625.5323246178
+   },
+   "custom": {
+    "encodeOps": 783656.0690244938,
+    "decodeOps": 480448.1620455747,
+    "roundTripOps": 297844.20365396957
+   }
+  },
+  {
+   "message": "chat 64 chars Arabic (client -> server)",
+   "jsonBytes": 228,
+   "customBytes": 148,
+   "savingPct": 35.08771929824561,
+   "json": {
+    "encodeOps": 2995716.1259407755,
+    "decodeOps": 893806.8125955741,
+    "roundTripOps": 688411.2844378492
+   },
+   "custom": {
+    "encodeOps": 513341.75213806925,
+    "decodeOps": 462412.7773898929,
+    "roundTripOps": 243274.07987661933
+   }
+  },
+  {
+   "message": "chat 512 chars Arabic (client -> server)",
+   "jsonBytes": 1054,
+   "customBytes": 974,
+   "savingPct": 7.590132827324478,
+   "json": {
+    "encodeOps": 1741159.263837836,
+    "decodeOps": 545196.8160506319,
+    "roundTripOps": 415191.0086235375
+   },
+   "custom": {
+    "encodeOps": 233891.3200592218,
+    "decodeOps": 361878.29309245374,
+    "roundTripOps": 142068.66178423844
+   }
+  },
+  {
+   "message": "chat 4096 chars Arabic (client -> server)",
+   "jsonBytes": 7662,
+   "customBytes": 7582,
+   "savingPct": 1.044113808405116,
+   "json": {
+    "encodeOps": 372453.35021788295,
+    "decodeOps": 131403.2819283695,
+    "roundTripOps": 97133.96522215496
+   },
+   "custom": {
+    "encodeOps": 71145.36206941918,
+    "decodeOps": 124669.62549244292,
+    "roundTripOps": 45296.15304301785
+   }
+  },
+  {
+   "message": "chat 16 chars (server -> receiver)",
+   "jsonBytes": 151,
+   "customBytes": 57,
+   "savingPct": 62.251655629139066,
+   "json": {
+    "encodeOps": 4248810.333109346,
+    "decodeOps": 961150.3046845675,
+    "roundTripOps": 783834.2033893355
+   },
+   "custom": {
+    "encodeOps": 809094.2190218928,
+    "decodeOps": 495923.50875797286,
+    "roundTripOps": 307466.20177776826
+   }
+  },
+  {
+   "message": "chat 64 chars (server -> receiver)",
+   "jsonBytes": 199,
+   "customBytes": 105,
+   "savingPct": 47.23618090452261,
+   "json": {
+    "encodeOps": 3990582.2259465894,
+    "decodeOps": 895615.9598761809,
+    "roundTripOps": 731453.9842296967
+   },
+   "custom": {
+    "encodeOps": 573865.0384202716,
+    "decodeOps": 480376.6152663897,
+    "roundTripOps": 261487.813360466
+   }
+  },
+  {
+   "message": "chat 512 chars (server -> receiver)",
+   "jsonBytes": 647,
+   "customBytes": 553,
+   "savingPct": 14.528593508500773,
+   "json": {
+    "encodeOps": 2837603.9272419326,
+    "decodeOps": 613139.5812255522,
+    "roundTripOps": 504194.90158101823
+   },
+   "custom": {
+    "encodeOps": 331290.37601456244,
+    "decodeOps": 400474.16140707437,
+    "roundTripOps": 181305.91021005024
+   }
+  },
+  {
+   "message": "chat 4096 chars (server -> receiver)",
+   "jsonBytes": 4231,
+   "customBytes": 4137,
+   "savingPct": 2.221696998345545,
+   "json": {
+    "encodeOps": 714484.7493230106,
+    "decodeOps": 169261.44461257654,
+    "roundTripOps": 136843.27203210775
+   },
+   "custom": {
+    "encodeOps": 87351.80765830586,
+    "decodeOps": 184227.20372580944,
+    "roundTripOps": 59255.60735812331
+   }
+  },
+  {
+   "message": "ack",
+   "jsonBytes": 143,
+   "customBytes": 47,
+   "savingPct": 67.13286713286713,
+   "json": {
+    "encodeOps": 4612546.125465837,
+    "decodeOps": 952208.6479590046,
+    "roundTripOps": 789272.2120934069
+   },
+   "custom": {
+    "encodeOps": 673700.0956655076,
+    "decodeOps": 358838.36843372084,
+    "roundTripOps": 234131.1743317486
+   }
+  },
+  {
+   "message": "delivered (client -> server)",
+   "jsonBytes": 121,
+   "customBytes": 35,
+   "savingPct": 71.07438016528926,
+   "json": {
+    "encodeOps": 4938515.482245199,
+    "decodeOps": 1022902.79354762,
+    "roundTripOps": 847385.8147614985
+   },
+   "custom": {
+    "encodeOps": 1058436.266260316,
+    "decodeOps": 529778.8702994916,
+    "roundTripOps": 353061.2172844546
+   }
+  },
+  {
+   "message": "delivered (server -> sender, with by)",
+   "jsonBytes": 128,
+   "customBytes": 39,
+   "savingPct": 69.53125,
+   "json": {
+    "encodeOps": 4612758.89109197,
+    "decodeOps": 995639.1007388174,
+    "roundTripOps": 818886.8052769176
+   },
+   "custom": {
+    "encodeOps": 1023918.741808605,
+    "decodeOps": 512505.1250512818,
+    "roundTripOps": 341548.7185092171
+   }
+  },
+  {
+   "message": "sync_done",
+   "jsonBytes": 102,
+   "customBytes": 31,
+   "savingPct": 69.6078431372549,
+   "json": {
+    "encodeOps": 5355039.091787724,
+    "decodeOps": 1080100.2333013657,
+    "roundTripOps": 898811.7708388201
+   },
+   "custom": {
+    "encodeOps": 1100909.3511240857,
+    "decodeOps": 532645.8650701541,
+    "roundTripOps": 358968.4682097607
+   }
+  },
+  {
+   "message": "error (with refId)",
+   "jsonBytes": 202,
+   "customBytes": 84,
+   "savingPct": 58.415841584158414,
+   "json": {
+    "encodeOps": 3988513.082322892,
+    "decodeOps": 833965.7573659543,
+    "roundTripOps": 689745.5528655144
+   },
+   "custom": {
+    "encodeOps": 303337.31716343446,
+    "decodeOps": 335553.5795178347,
+    "roundTripOps": 159316.5955318131
+   }
+  },
+  {
+   "message": "ping",
+   "jsonBytes": 84,
+   "customBytes": 27,
+   "savingPct": 67.85714285714286,
+   "json": {
+    "encodeOps": 6428387.760351003,
+    "decodeOps": 1106011.1707124575,
+    "roundTripOps": 943654.3960137649
+   },
+   "custom": {
+    "encodeOps": 1054474.1337493898,
+    "decodeOps": 543951.2619669811,
+    "roundTripOps": 358842.23142454243
+   }
+  },
+  {
+   "message": "pong",
+   "jsonBytes": 132,
+   "customBytes": 43,
+   "savingPct": 67.42424242424242,
+   "json": {
+    "encodeOps": 5054078.641458071,
+    "decodeOps": 943877.0694504431,
+    "roundTripOps": 795342.4744693456
+   },
+   "custom": {
+    "encodeOps": 645586.1276451636,
+    "decodeOps": 356046.74181624595,
+    "roundTripOps": 229484.1196988928
+   }
+  }
+ ]
+}
