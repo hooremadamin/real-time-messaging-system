@@ -8,7 +8,7 @@ import { ProtocolError, validate, type ProtocolMessage } from "./message.js";
  * One message = one text frame holding one JSON object. The header fields come
  * first, then the body fields:
  *
- *   {"v":1,"type":"chat","id":"<uuid>","ts":1765400000000,"to":"bob","text":"hi"}
+ *   {"v":1,"type":"chat","id":"<uuid>","ts":1765400000000,"conversationId":7,"text":"hi"}
  *
  * Easy to read and debug, and every browser can produce it with JSON.stringify,
  * but field names and numbers are repeated as text in every message, so it is

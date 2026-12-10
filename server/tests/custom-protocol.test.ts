@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { startServer, type RunningServer } from "../src/app.js";
+import type { RunningServer } from "../src/app.js";
 import { customCodec, HEADER_BYTES } from "../src/protocols/customCodec.js";
 import { jsonCodec } from "../src/protocols/jsonCodec.js";
 import {
   build,
   MAX_TEXT_LENGTH,
+  MAX_U32,
   newMessageId,
   ProtocolError,
   type ErrorCode,
   type ProtocolMessage,
 } from "../src/protocols/message.js";
-import { TestClient, sleep } from "./helpers.js";
+import { devToken } from "../src/storage/devAuthenticator.js";
+import type { MemoryStore } from "../src/storage/memoryStore.js";
+import { TestClient, newUserId, sleep, startTestServer } from "./helpers.js";
 
 const encode = (m: ProtocolMessage) => customCodec.encode(m) as Buffer;
 
@@ -19,79 +22,90 @@ function assertProtocolError(fn: () => unknown, code: ErrorCode) {
   assert.throws(fn, (e: unknown) => e instanceof ProtocolError && e.code === code, `expected ${code}`);
 }
 
+const stored = { id: newMessageId(), ts: 1765400000000, conversationId: 7, seq: 42, from: 3, text: "hi" };
+
 describe("custom protocol: encoding and decoding", () => {
   it("encode -> decode gives back the same message, for every type", () => {
     const samples: ProtocolMessage[] = [
-      build.hello("alice"),
-      build.helloOk("alice", "json"),
-      build.helloOk("alice", "custom"),
-      build.chat("bob", "hi"),
-      { ...build.chat("bob", "hi"), from: "alice" },
-      build.chat("bob", ""),
-      build.ack(newMessageId(), 0),
-      build.ack(newMessageId(), 4_000_000_000),
+      build.hello("dev-1"),
+      build.hello("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig", MAX_U32),
+      build.helloOk(1, "json"),
+      build.helloOk(MAX_U32, "custom"),
+      build.chat(7, "hi"),
+      build.chat(7, ""),
+      build.storedChat(stored),
+      build.ack(newMessageId(), 42),
       build.error("INVALID", "bad field", newMessageId()),
-      build.error("WRONG_PROTOCOL", "no ref id"),
+      build.error("NOT_MEMBER", "no ref id"),
+      build.delivered(7, 42),
+      build.delivered(7, 42, 3),
+      build.syncDone(0),
+      build.syncDone(MAX_U32),
     ];
     for (const m of samples) {
       const frame = customCodec.encode(m);
       assert.ok(Buffer.isBuffer(frame));
-      assert.deepEqual(customCodec.decode(frame), m);
+      assert.deepEqual(customCodec.decode(frame), m, m.type);
     }
   });
 
   it("keeps any text exactly: Arabic, emoji, quotes, newlines, a leading byte-order mark", () => {
     for (const text of [
-      'مرحبا "quotes" {braces} \\ backslash\nnewline\ttab',
+      'مرحبا "quotes" {braces} | pipe \\ backslash literal\\n and \\t typed\nreal newline\ttab',
       "😀👍🏽 family: 👨‍👩‍👧",
       "﻿starts with a byte-order mark",
       "\u0000 null char",
     ]) {
-      const m = { ...build.chat("مستخدم", text), from: "😀user" };
+      const m = build.storedChat({ ...stored, text });
       assert.deepEqual(customCodec.decode(encode(m)), m);
     }
   });
 
   it("handles the longest allowed text, even when every character takes 3 bytes", () => {
-    const m = build.chat("bob", "€".repeat(MAX_TEXT_LENGTH));
-    assert.equal(encode(m).length, HEADER_BYTES + 1 + 3 + 2 + 3 * MAX_TEXT_LENGTH);
+    const m = build.chat(1, "€".repeat(MAX_TEXT_LENGTH));
+    assert.equal(encode(m).length, HEADER_BYTES + 4 + 2 + 3 * MAX_TEXT_LENGTH);
     assert.deepEqual(customCodec.decode(encode(m)), m);
   });
 
-  it("lays out the header as documented", () => {
-    const m = build.chat("bob", "hi");
+  it("lays out a chat message as documented", () => {
+    const m = build.chat(7, "hi");
     const frame = encode(m);
     assert.equal(frame[0], 1, "version");
     assert.equal(frame[1], 3, "type 3 = chat");
-    assert.equal(frame[2], 0, "flags: no from");
+    assert.equal(frame[2], 0, "flags: no seq/from");
     assert.equal(frame.subarray(3, 19).toString("hex"), m.id.replace(/-/g, ""));
     assert.equal(frame.readBigUInt64BE(19), BigInt(m.ts));
-    // body: to (str8) then text (str16)
-    assert.equal(frame[27], 3);
-    assert.equal(frame.subarray(28, 31).toString(), "bob");
-    assert.equal(frame.readUInt16BE(31), 2);
+    assert.equal(frame.readUInt32BE(27), 7, "conversationId");
+    assert.equal(frame.readUInt16BE(31), 2, "text length");
     assert.equal(frame.subarray(33).toString(), "hi");
     assert.equal(frame.length, 35);
-    assert.equal(encode({ ...m, from: "al" })[2], 1, "flags bit 0 = from present");
+
+    const out = encode(build.storedChat({ ...stored, conversationId: 7, seq: 42, from: 3, text: "hi" }));
+    assert.equal(out[2], 1, "flags bit 0 = seq and from present");
+    assert.equal(out.readUInt32BE(31), 42, "seq");
+    assert.equal(out.readUInt32BE(35), 3, "from");
+    assert.equal(out.length, 43);
   });
 
-  it("is smaller than the JSON protocol for the same message", () => {
-    const m = { ...build.chat("bob", "hello there"), from: "alice" };
+  it("is several times smaller than the JSON protocol for the same message", () => {
+    const m = build.storedChat({ ...stored, text: "hello there" });
     const binary = encode(m).length;
     const json = Buffer.byteLength(jsonCodec.encode(m) as string);
-    assert.ok(binary < json / 2, `binary ${binary} B vs JSON ${json} B`);
+    assert.ok(binary * 2 < json, `binary ${binary} B vs JSON ${json} B`);
   });
 
   it("refuses text frames", () => {
     assertProtocolError(() => customCodec.decode(jsonCodec.encode(build.hello("a"))), "MALFORMED");
   });
 
-  it("refuses every truncated frame and any extra trailing byte", () => {
-    const frame = encode({ ...build.chat("bob", "hello"), from: "alice" });
-    for (let len = 0; len < frame.length; len++) {
-      assertProtocolError(() => customCodec.decode(frame.subarray(0, len)), "MALFORMED");
+  it("refuses every truncated frame and any extra trailing byte, for every type", () => {
+    for (const m of [build.hello("dev-1", 5), build.storedChat(stored), build.error("INVALID", "x", newMessageId()), build.delivered(1, 2, 3)]) {
+      const frame = encode(m);
+      for (let len = 0; len < frame.length; len++) {
+        assertProtocolError(() => customCodec.decode(frame.subarray(0, len)), "MALFORMED");
+      }
+      assertProtocolError(() => customCodec.decode(Buffer.concat([frame, Buffer.of(0)])), "MALFORMED");
     }
-    assertProtocolError(() => customCodec.decode(Buffer.concat([frame, Buffer.of(0)])), "MALFORMED");
   });
 
   it("refuses an unknown version, type, flag, error code or protocol number", () => {
@@ -100,29 +114,28 @@ describe("custom protocol: encoding and decoding", () => {
       f[offset] = value;
       return f;
     };
-    const chat = build.chat("bob", "hi");
+    const chat = build.chat(1, "hi");
     assertProtocolError(() => customCodec.decode(patch(chat, 0, 2)), "UNSUPPORTED_VERSION");
     assertProtocolError(() => customCodec.decode(patch(chat, 1, 0)), "INVALID");
     assertProtocolError(() => customCodec.decode(patch(chat, 1, 99)), "INVALID");
     assertProtocolError(() => customCodec.decode(patch(chat, 2, 0x80)), "MALFORMED");
     assertProtocolError(() => customCodec.decode(patch(build.hello("a"), 2, 1)), "MALFORMED");
     assertProtocolError(() => customCodec.decode(patch(build.error("INVALID", "x"), 27, 200)), "INVALID");
-    assertProtocolError(() => customCodec.decode(patch(build.helloOk("a", "json"), 27, 7)), "INVALID");
+    assertProtocolError(() => customCodec.decode(patch(build.helloOk(1, "json"), 31, 7)), "INVALID");
   });
 
   it("refuses invalid UTF-8 text", () => {
-    const f = Buffer.from(encode(build.chat("bob", "hi")));
+    const f = Buffer.from(encode(build.chat(1, "hi")));
     f[33] = 0xff;
     assertProtocolError(() => customCodec.decode(f), "MALFORMED");
   });
 
   it("applies the same field rules as JSON, and reports the message id", () => {
-    const m = build.chat("bob", "x");
+    const m = build.chat(1, "x");
     const f = Buffer.from(encode(m));
-    f[27] = 0; // `to` of length 0 ...
-    const noTo = Buffer.concat([f.subarray(0, 28), f.subarray(31)]); // ... and its 3 bytes removed
+    f.writeUInt32BE(0, 27); // conversationId 0 is not allowed
     assert.throws(
-      () => customCodec.decode(noTo),
+      () => customCodec.decode(f),
       (e: unknown) => e instanceof ProtocolError && e.code === "INVALID" && e.refId === m.id,
     );
   });
@@ -132,6 +145,7 @@ describe("custom protocol: encoding and decoding", () => {
       const f = Buffer.alloc(Math.floor(Math.random() * 60));
       for (let j = 0; j < f.length; j++) f[j] = Math.floor(Math.random() * 256);
       if (f.length > 0 && Math.random() < 0.7) f[0] = 1; // mostly valid version, to get deeper
+      if (f.length > 2 && Math.random() < 0.5) f[2] = 0; // and valid flags
       try {
         customCodec.decode(f);
       } catch (e) {
@@ -143,74 +157,109 @@ describe("custom protocol: encoding and decoding", () => {
 
 describe("server with both protocols", () => {
   let server: RunningServer;
+  let store: MemoryStore;
   before(async () => {
-    server = await startServer({ port: 0, heartbeatMs: 1000 });
+    ({ server, store } = await startTestServer({ heartbeatMs: 1000 }));
   });
   after(async () => {
     await server.stop();
   });
 
-  const binary = (port: number, user: string) => TestClient.login(port, user, { protocol: "custom" });
+  const binary = (user: number, since = 0) => TestClient.login(server.port, user, { protocol: "custom", since });
+  const json = (user: number) => TestClient.login(server.port, user);
   const lastBinary = (c: TestClient) => c.receivedBinary[c.receivedBinary.length - 1];
+  const pair = () => {
+    const [a, b] = [newUserId(), newUserId()];
+    return { a, b, conv: store.createConversation([a, b]) };
+  };
 
-  it("a binary hello makes the connection use the custom protocol", async () => {
-    const a = await binary(server.port, "cA");
+  it("a binary hello makes the connection use the custom protocol, sync included", async () => {
+    const u = newUserId();
+    const a = await binary(u);
     const [ok] = a.messagesOfType("hello_ok");
     assert.equal(ok.protocol, "custom");
-    assert.equal(lastBinary(a), true);
+    assert.equal(ok.userId, u);
+    assert.equal(lastBinary(a), true, "sync_done is binary too");
     a.socket.close();
   });
 
   it("two binary phones chat, with binary acks", async () => {
-    const a = await binary(server.port, "cB1");
-    const b = await binary(server.port, "cB2");
-    const id = a.chat("cB2", "binary hello");
+    const { a: ua, b: ub, conv } = pair();
+    const a = await binary(ua);
+    const b = await binary(ub);
+    const id = a.chat(conv, "binary hello");
     const got = JSON.parse(await b.waitFor((m) => m.includes(id)));
     assert.equal(got.text, "binary hello");
-    assert.equal(got.from, "cB1");
+    assert.equal(got.from, ua);
     assert.equal(lastBinary(b), true);
     const ack = JSON.parse(await a.waitFor((m) => m.includes('"ack"')));
     assert.equal(ack.ackId, id);
-    assert.equal(ack.delivered, 1);
+    assert.equal(ack.seq, got.seq);
     assert.equal(lastBinary(a), true);
     a.socket.close();
     b.socket.close();
   });
 
   it("a JSON phone and a binary phone can chat both ways", async () => {
-    const j = await TestClient.login(server.port, "mixJ");
-    const c = await binary(server.port, "mixC");
+    const { a: uj, b: uc, conv } = pair();
+    const j = await json(uj);
+    const c = await binary(uc);
 
-    const id1 = j.chat("mixC", "from JSON");
+    const id1 = j.chat(conv, "from JSON");
     const got1 = JSON.parse(await c.waitFor((m) => m.includes(id1)));
-    assert.equal(got1.from, "mixJ");
+    assert.equal(got1.from, uj);
     assert.equal(lastBinary(c), true, "binary phone receives binary");
 
-    const id2 = c.chat("mixJ", "from binary");
+    const id2 = c.chat(conv, "from binary");
     const got2 = JSON.parse(await j.waitFor((m) => m.includes(id2)));
-    assert.equal(got2.from, "mixC");
+    assert.equal(got2.from, uc);
     assert.equal(lastBinary(j), false, "JSON phone receives text");
     j.socket.close();
     c.socket.close();
   });
 
   it("a user with a JSON device and a binary device gets the message on both, each in its own protocol", async () => {
-    const phone = await binary(server.port, "dual");
-    const laptop = await TestClient.login(server.port, "dual");
-    const sender = await TestClient.login(server.port, "dualSender");
-    const id = sender.chat("dual", "both");
+    const { a: dual, b: sender, conv } = pair();
+    const phone = await binary(dual);
+    const laptop = await json(dual);
+    const s = await json(sender);
+    const id = s.chat(conv, "both");
     await phone.waitFor((m) => m.includes(id));
     await laptop.waitFor((m) => m.includes(id));
     assert.equal(lastBinary(phone), true);
     assert.equal(lastBinary(laptop), false);
-    const ack = JSON.parse(await sender.waitFor((m) => m.includes('"ack"')));
-    assert.equal(ack.delivered, 2);
-    [phone, laptop, sender].forEach((x) => x.socket.close());
+    [phone, laptop, s].forEach((x) => x.socket.close());
+  });
+
+  it("offline sync works over the custom protocol", async () => {
+    const { a: ua, b: ub, conv } = pair();
+    const a = await json(ua);
+    const ids = [a.chat(conv, "1"), a.chat(conv, "2"), a.chat(conv, "3")];
+    await a.waitFor((m) => m.includes(ids[2]!) && m.includes('"ack"'));
+    const b = await binary(ub); // was offline the whole time
+    assert.deepEqual(b.chats().map((m) => m.text), ["1", "2", "3"]);
+    assert.equal(b.messagesOfType("sync_done")[0].seq, b.chats()[2].seq);
+    a.socket.close();
+    b.socket.close();
+  });
+
+  it("delivered receipts work over the custom protocol", async () => {
+    const { a: ua, b: ub, conv } = pair();
+    const a = await binary(ua);
+    const b = await binary(ub);
+    const id = a.chat(conv, "did you get this?");
+    const got = JSON.parse(await b.waitFor((m) => m.includes(id)));
+    b.send(build.delivered(conv, got.seq));
+    const receipt = JSON.parse(await a.waitFor((m) => m.includes('"delivered"')));
+    assert.deepEqual([receipt.conversationId, receipt.seq, receipt.by], [conv, got.seq, ub]);
+    assert.equal(lastBinary(a), true);
+    a.socket.close();
+    b.socket.close();
   });
 
   it("after a binary hello, a JSON chat is refused with WRONG_PROTOCOL, sent in binary", async () => {
-    const a = await binary(server.port, "cWrong");
-    a.socket.send(jsonCodec.encode(build.chat("nobody", "x")));
+    const a = await binary(newUserId());
+    a.socket.send(jsonCodec.encode(build.chat(1, "x")));
     const err = JSON.parse(await a.waitFor((m) => m.includes('"error"')));
     assert.equal(err.code, "WRONG_PROTOCOL");
     assert.equal(lastBinary(a), true);
@@ -218,10 +267,11 @@ describe("server with both protocols", () => {
   });
 
   it("a new hello in the other protocol switches the connection", async () => {
-    const a = await binary(server.port, "cSwitch");
-    a.socket.send(jsonCodec.encode(build.hello("cSwitch")));
+    const { a: u, conv } = pair();
+    const a = await binary(u);
+    a.socket.send(jsonCodec.encode(build.hello(devToken(u))));
     await a.waitFor((m) => m.includes('"protocol":"json"'));
-    a.socket.send(jsonCodec.encode(build.chat("nobody", "now JSON")));
+    a.socket.send(jsonCodec.encode(build.chat(conv, "now JSON")));
     await a.waitFor((m) => m.includes('"ack"'));
     assert.equal(lastBinary(a), false);
     a.socket.close();
@@ -233,36 +283,41 @@ describe("server with both protocols", () => {
     const err = JSON.parse(await bad.waitFor((m) => m.includes('"error"')));
     assert.equal(err.code, "MALFORMED");
     assert.equal(lastBinary(bad), true);
-    const a = await binary(server.port, "cAfter1");
-    const b = await binary(server.port, "cAfter2");
-    const id = a.chat("cAfter2", "still fine");
+    const { a: ua, b: ub, conv } = pair();
+    const a = await binary(ua);
+    const b = await binary(ub);
+    const id = a.chat(conv, "still fine");
     await b.waitFor((m) => m.includes(id));
     [bad, a, b].forEach((x) => x.socket.close());
   });
 
   it("a binary client cannot send in someone else's name either", async () => {
-    const mallory = await binary(server.port, "cMallory");
-    const victim = await binary(server.port, "cVictim");
-    const forged = { ...build.chat("cVictim", "I am the admin"), from: "admin" };
-    mallory.send(forged);
-    const got = JSON.parse(await victim.waitFor((m) => m.includes(forged.id)));
-    assert.equal(got.from, "cMallory");
-    mallory.socket.close();
-    victim.socket.close();
+    const { a: mallory, b: victim, conv } = pair();
+    const m = await binary(mallory);
+    const v = await binary(victim);
+    const forged = { ...build.chat(conv, "I am the admin"), seq: 1, from: 999 };
+    m.send(forged);
+    const got = JSON.parse(await v.waitFor((s) => s.includes(forged.id)));
+    assert.equal(got.from, mallory);
+    m.socket.close();
+    v.socket.close();
   });
 
   it("the same chat is several times smaller on the wire in the custom protocol", async () => {
-    const j = await TestClient.login(server.port, "sizeJ");
-    const c = await binary(server.port, "sizeC");
-    const sender = await TestClient.login(server.port, "sizeS");
-    const id1 = sender.chat("sizeJ", "hello there");
-    const id2 = sender.chat("sizeC", "hello there");
+    const [uj, uc, us] = [newUserId(), newUserId(), newUserId()];
+    const cj = store.createConversation([us, uj]);
+    const cc = store.createConversation([us, uc]);
+    const j = await json(uj);
+    const c = await binary(uc);
+    const s = await json(us);
+    const id1 = s.chat(cj, "hello there");
+    const id2 = s.chat(cc, "hello there");
     await j.waitFor((m) => m.includes(id1));
     await c.waitFor((m) => m.includes(id2));
     await sleep(20);
-    const jsonSize = j.receivedSizes[j.receivedSizes.length - 1];
-    const binarySize = c.receivedSizes[c.receivedSizes.length - 1];
+    const jsonSize = j.receivedSizes[j.receivedSizes.length - 1]!;
+    const binarySize = c.receivedSizes[c.receivedSizes.length - 1]!;
     assert.ok(binarySize * 2 < jsonSize, `binary ${binarySize} B vs JSON ${jsonSize} B`);
-    [j, c, sender].forEach((x) => x.socket.close());
+    [j, c, s].forEach((x) => x.socket.close());
   });
 });

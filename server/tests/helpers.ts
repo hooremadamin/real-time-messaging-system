@@ -1,8 +1,28 @@
 import { WebSocket } from "ws";
+import { startServer, type RunningServer } from "../src/app.js";
+import type { ServerConfig } from "../src/config.js";
+import { createProtocolHandler, type ProtocolHandlerOptions } from "../src/messaging/protocolHandler.js";
 import type { Codec } from "../src/protocols/codec.js";
 import { customCodec } from "../src/protocols/customCodec.js";
 import { jsonCodec } from "../src/protocols/jsonCodec.js";
 import { build, type ProtocolMessage, type ProtocolName } from "../src/protocols/message.js";
+import { devAuthenticator, devToken } from "../src/storage/devAuthenticator.js";
+import { MemoryStore } from "../src/storage/memoryStore.js";
+
+/** Starts a server with an in-memory store the test can add conversations to. */
+export async function startTestServer(
+  config: Partial<ServerConfig> = {},
+  handlerOptions: Partial<ProtocolHandlerOptions> = {},
+): Promise<{ server: RunningServer; store: MemoryStore }> {
+  const store = new MemoryStore();
+  const handler = createProtocolHandler({ store, auth: devAuthenticator, ...handlerOptions });
+  const server = await startServer({ port: 0, ...config }, handler);
+  return { server, store };
+}
+
+let nextUserId = 1;
+/** A user id no other test uses. */
+export const newUserId = (): number => nextUserId++;
 
 interface ClientOptions {
   autoPong?: boolean;
@@ -48,17 +68,17 @@ export class TestClient {
     return client;
   }
 
-  /** Connect and identify as `userId` (waits for the server's hello_ok). */
-  static async login(port: number, userId: string, opts: ClientOptions = {}): Promise<TestClient> {
+  /** Connect and log in as `userId` with a dev token; waits until the offline sync is done. */
+  static async login(port: number, userId: number, opts: ClientOptions & { since?: number } = {}): Promise<TestClient> {
     const client = await TestClient.connect(port, opts);
-    client.send(build.hello(userId));
-    await client.waitFor((m) => m.includes("hello_ok"));
+    client.send(build.hello(devToken(userId), opts.since ?? 0));
+    await client.waitFor((m) => m.includes('"sync_done"'));
     return client;
   }
 
-  /** Send a chat message in this client's protocol. Returns its message id. */
-  chat(to: string, text: string): string {
-    const message = build.chat(to, text);
+  /** Send a chat message to a conversation in this client's protocol. Returns its message id. */
+  chat(conversationId: number, text: string): string {
+    const message = build.chat(conversationId, text);
     this.send(message);
     return message.id;
   }
@@ -86,6 +106,26 @@ export class TestClient {
 
   messagesOfType(type: string): any[] {
     return this.received.map((m) => JSON.parse(m)).filter((m) => m.type === type);
+  }
+
+  /** Chat messages received so far (live and from syncs), in arrival order. */
+  chats(): any[] {
+    return this.messagesOfType("chat");
+  }
+
+  /**
+   * Simulates airplane mode: the phone stops reading from the network without
+   * closing anything. The server's TCP connection still looks open, so it keeps
+   * "sending" to it, and nothing arrives. Later frames are not recorded.
+   */
+  goOffline(): void {
+    (this.socket as unknown as { _socket: { pause(): void } })._socket.pause();
+    this.socket.removeAllListeners("message");
+  }
+
+  /** Highest seq received so far: what a real client would send as `since` when it reconnects. */
+  lastSeq(): number {
+    return Math.max(0, ...this.chats().map((m) => m.seq as number), ...this.messagesOfType("ack").map((a) => a.seq as number));
   }
 }
 

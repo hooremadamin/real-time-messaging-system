@@ -11,32 +11,40 @@ import { randomUUID } from "node:crypto";
  *
  * Every message is split into
  *   - a HEADER, the same for all types: version, type, message id, timestamp;
- *   - a BODY, which depends on the type (the text of a chat message, the id an
- *     ack refers to, ...).
+ *   - a BODY, which depends on the type.
  * This is the encapsulation the protocol adds on top of the WebSocket frame.
+ *
+ * Users and conversations are identified by the numeric ids of Person 4's
+ * database. A conversation is either a direct chat (2 members) or a group.
  */
 
 export const PROTOCOL_VERSION = 1;
 
 /** Longest chat text accepted, in characters. The transport separately caps a whole frame at 1 MiB. */
 export const MAX_TEXT_LENGTH = 10_000;
-/** Longest user id accepted, in characters. */
-export const MAX_USER_ID_LENGTH = 64;
+/** Longest login token accepted, in characters (a JWT is a few hundred). */
+export const MAX_TOKEN_LENGTH = 4_096;
+/** Largest user id, conversation id or sequence number: they travel as 32-bit unsigned integers. */
+export const MAX_U32 = 0xffff_ffff;
 
 export const PROTOCOL_NAMES = ["json", "custom"] as const;
 export type ProtocolName = (typeof PROTOCOL_NAMES)[number];
 
-export const MESSAGE_TYPES = ["hello", "hello_ok", "chat", "ack", "error"] as const;
+/** The order matters: the custom protocol sends a type as its position in this list, plus 1. */
+export const MESSAGE_TYPES = ["hello", "hello_ok", "chat", "ack", "error", "delivered", "sync_done"] as const;
 export type MessageType = (typeof MESSAGE_TYPES)[number];
 
+/** The order matters: the custom protocol sends a code as its position in this list. New codes go at the end. */
 export const ERROR_CODES = [
-  "MALFORMED", //       could not be decoded at all (bad JSON, truncated binary frame)
-  "INVALID", //         decoded, but a field is missing or has the wrong type/format
+  "MALFORMED", //          could not be decoded at all (bad JSON, truncated binary frame)
+  "INVALID", //            decoded, but a field is missing or has the wrong type/format
   "UNSUPPORTED_VERSION",
-  "UNEXPECTED_TYPE", //  a client sent a type only the server may send
-  "NOT_IDENTIFIED", //   chat sent before hello
+  "UNEXPECTED_TYPE", //     a client sent a type only the server may send
+  "NOT_IDENTIFIED", //      chat or delivered sent before a successful hello
   "INTERNAL",
-  "WRONG_PROTOCOL", //   a frame in the other protocol than the one this connection chose in its hello
+  "WRONG_PROTOCOL", //      a frame in the other protocol than the one this connection chose in its hello
+  "UNAUTHORIZED", //        the login token in hello is missing, expired or forged
+  "NOT_MEMBER", //          the user is not a member of that conversation
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -46,46 +54,58 @@ export interface Header {
   v: number;
   type: MessageType;
   /**
-   * Unique id of THIS message (a UUID). The client generates it for messages it
-   * sends and reuses it on every retry, so it also identifies duplicates. It is
-   * passed to the database as `clientMessageId` (Person 4).
+   * Unique id of THIS message (a UUID). For a chat message the sending client
+   * generates it and reuses it on every retry, so it identifies duplicates; it is
+   * stored as Person 4's `clientMessageId`.
    */
   id: string;
-  /** When the sender created the message, in milliseconds since 1970 (Date.now()). */
+  /** When the message was created, in milliseconds since 1970 (Date.now()). */
   ts: number;
 }
 
-/** Client → server: "this connection belongs to userId". Replaced by a JWT check once Person 4's auth is wired in. */
+/**
+ * Client → server, first message on every (re)connection.
+ * `token` is the JWT from Person 4's login. `since` is the highest `seq` this
+ * device already has (0 if none): the server replies with hello_ok, then every
+ * missed chat message with a higher seq, then sync_done.
+ */
 export interface HelloMessage extends Header {
   type: "hello";
-  userId: string;
+  token: string;
+  since: number;
 }
 
-/** Server → client: identification accepted. */
+/** Server → client: login accepted. */
 export interface HelloOkMessage extends Header {
   type: "hello_ok";
-  userId: string;
+  userId: number;
   protocol: ProtocolName;
 }
 
 /**
- * A chat message. `to` is the recipient's user id. `from` is filled in by the
- * SERVER from the identified connection; whatever the client puts there is
- * ignored, so nobody can send in someone else's name.
+ * A chat message to a conversation.
+ * Client → server: conversationId and text only.
+ * Server → client: also `seq` (the message's place in the server's log, from the
+ * database) and `from` (the sender's user id). Both are set by the SERVER;
+ * whatever a client puts there is ignored, so nobody can send in someone else's name.
  */
 export interface ChatMessage extends Header {
   type: "chat";
-  to: string;
-  from?: string;
+  conversationId: number;
   text: string;
+  seq?: number;
+  from?: number;
 }
 
-/** Server → sender: the message with id `ackId` was received and passed on. */
+/**
+ * Server → sender: the chat message with id `ackId` is stored with sequence
+ * number `seq`. From now on it cannot be lost: every member gets it, live or
+ * when they reconnect. The sender stops retrying when it gets this.
+ */
 export interface AckMessage extends Header {
   type: "ack";
   ackId: string;
-  /** How many of the recipient's connected devices it was sent to (0 = recipient offline). */
-  delivered: number;
+  seq: number;
 }
 
 /** Server → client: something was wrong with a message. `refId` is the id of the message at fault, if it could be read. */
@@ -96,7 +116,40 @@ export interface ErrorMessage extends Header {
   refId?: string;
 }
 
-export type ProtocolMessage = HelloMessage | HelloOkMessage | ChatMessage | AckMessage | ErrorMessage;
+/**
+ * Delivery receipt, cumulative like a TCP ACK: "I have every message of this
+ * conversation up to and including `seq`".
+ * Client → server: sent by the receiving device.
+ * Server → client: passed on to the other members, with `by` = the user who
+ * received them, so the sender's app can show "delivered".
+ */
+export interface DeliveredMessage extends Header {
+  type: "delivered";
+  conversationId: number;
+  seq: number;
+  by?: number;
+}
+
+/**
+ * Server → client: the missed messages announced by hello have all been sent.
+ * `seq` is the highest seq sent in the sync (or the `since` of the hello if none).
+ */
+export interface SyncDoneMessage extends Header {
+  type: "sync_done";
+  seq: number;
+}
+
+export type ProtocolMessage =
+  | HelloMessage
+  | HelloOkMessage
+  | ChatMessage
+  | AckMessage
+  | ErrorMessage
+  | DeliveredMessage
+  | SyncDoneMessage;
+
+/** Message types only the server may send. */
+export const SERVER_ONLY_TYPES: readonly MessageType[] = ["hello_ok", "ack", "error", "sync_done"];
 
 /** Thrown when bytes or an object are not a valid protocol message. */
 export class ProtocolError extends Error {
@@ -122,16 +175,40 @@ const header = <T extends MessageType>(type: T) => ({ v: PROTOCOL_VERSION, type,
 
 /** Builders, so no part of the code writes message objects by hand. */
 export const build = {
-  hello: (userId: string): HelloMessage => ({ ...header("hello"), userId }),
-  helloOk: (userId: string, protocol: ProtocolName): HelloOkMessage => ({ ...header("hello_ok"), userId, protocol }),
-  chat: (to: string, text: string, id: string = newMessageId()): ChatMessage => ({ ...header("chat"), id, to, text }),
-  ack: (ackId: string, delivered: number): AckMessage => ({ ...header("ack"), ackId, delivered }),
+  hello: (token: string, since = 0): HelloMessage => ({ ...header("hello"), token, since }),
+  helloOk: (userId: number, protocol: ProtocolName): HelloOkMessage => ({ ...header("hello_ok"), userId, protocol }),
+  /** A chat message as a client sends it. */
+  chat: (conversationId: number, text: string, id: string = newMessageId()): ChatMessage => ({
+    ...header("chat"),
+    id,
+    conversationId,
+    text,
+  }),
+  /** A stored chat message as the server sends it out: keeps the sender's id, adds seq and from. */
+  storedChat: (m: { id: string; ts: number; conversationId: number; seq: number; from: number; text: string }): ChatMessage => ({
+    v: PROTOCOL_VERSION,
+    type: "chat",
+    id: m.id,
+    ts: m.ts,
+    conversationId: m.conversationId,
+    text: m.text,
+    seq: m.seq,
+    from: m.from,
+  }),
+  ack: (ackId: string, seq: number): AckMessage => ({ ...header("ack"), ackId, seq }),
   error: (code: ErrorCode, reason: string, refId?: string): ErrorMessage => ({
     ...header("error"),
     code,
     reason,
     ...(refId ? { refId } : {}),
   }),
+  delivered: (conversationId: number, seq: number, by?: number): DeliveredMessage => ({
+    ...header("delivered"),
+    conversationId,
+    seq,
+    ...(by !== undefined ? { by } : {}),
+  }),
+  syncDone: (seq: number): SyncDoneMessage => ({ ...header("sync_done"), seq }),
 };
 
 // ---------------------------------------------------------------------------
@@ -162,46 +239,70 @@ export function validate(value: unknown): ProtocolMessage {
   if (!Number.isSafeInteger(obj.ts) || (obj.ts as number) < 0) fail('"ts" must be a timestamp in milliseconds');
 
   const head = { v: PROTOCOL_VERSION, id: refId as string, ts: obj.ts as number };
-  const userIdField = (name: string): string => {
-    const s = obj[name];
-    if (typeof s !== "string" || s.length === 0 || s.length > MAX_USER_ID_LENGTH) {
-      fail(`"${name}" must be a user id of 1-${MAX_USER_ID_LENGTH} characters`);
+
+  /** A whole number that fits in 32 bits, at least `min`. */
+  const u32 = (name: string, min: number): number => {
+    const n = obj[name];
+    if (!Number.isSafeInteger(n) || (n as number) < min || (n as number) > MAX_U32) {
+      fail(`"${name}" must be a whole number from ${min} to ${MAX_U32}`);
     }
+    return n as number;
+  };
+  const uuid = (name: string): string => {
+    if (!isUuid(obj[name])) fail(`"${name}" must be a UUID`);
+    return (obj[name] as string).toLowerCase();
+  };
+  const text = (name: string, max: number): string => {
+    const s = obj[name];
+    if (typeof s !== "string") fail(`"${name}" must be a string`);
+    if ((s as string).length > max) fail(`"${name}" is longer than ${max} characters`);
     return s as string;
   };
 
   switch (obj.type as MessageType) {
-    case "hello":
-      return { ...head, type: "hello", userId: userIdField("userId") };
+    case "hello": {
+      const token = text("token", MAX_TOKEN_LENGTH);
+      if (token.length === 0) fail('"token" must not be empty');
+      return { ...head, type: "hello", token, since: u32("since", 0) };
+    }
 
     case "hello_ok":
       if (!(PROTOCOL_NAMES as readonly unknown[]).includes(obj.protocol)) fail('"protocol" must be "json" or "custom"');
-      return { ...head, type: "hello_ok", userId: userIdField("userId"), protocol: obj.protocol as ProtocolName };
+      return { ...head, type: "hello_ok", userId: u32("userId", 1), protocol: obj.protocol as ProtocolName };
 
     case "chat": {
-      if (typeof obj.text !== "string") fail('"text" must be a string');
-      if ((obj.text as string).length > MAX_TEXT_LENGTH) fail(`"text" is longer than ${MAX_TEXT_LENGTH} characters`);
-      const chat: ChatMessage = { ...head, type: "chat", to: userIdField("to"), text: obj.text as string };
-      if (obj.from !== undefined) chat.from = userIdField("from");
+      const chat: ChatMessage = {
+        ...head,
+        type: "chat",
+        conversationId: u32("conversationId", 1),
+        text: text("text", MAX_TEXT_LENGTH),
+      };
+      // seq and from are added together by the server; a message has both or neither.
+      if ((obj.seq === undefined) !== (obj.from === undefined)) fail('"seq" and "from" must be given together');
+      if (obj.seq !== undefined) {
+        chat.seq = u32("seq", 1);
+        chat.from = u32("from", 1);
+      }
       return chat;
     }
 
     case "ack":
-      if (!isUuid(obj.ackId)) fail('"ackId" must be a UUID');
-      if (!Number.isSafeInteger(obj.delivered) || (obj.delivered as number) < 0) {
-        fail('"delivered" must be a whole number of 0 or more');
-      }
-      return { ...head, type: "ack", ackId: (obj.ackId as string).toLowerCase(), delivered: obj.delivered as number };
+      return { ...head, type: "ack", ackId: uuid("ackId"), seq: u32("seq", 1) };
 
     case "error": {
       if (typeof obj.code !== "string" || !(ERROR_CODES as readonly string[]).includes(obj.code)) fail("unknown error code");
-      if (typeof obj.reason !== "string") fail('"reason" must be a string');
-      const err: ErrorMessage = { ...head, type: "error", code: obj.code as ErrorCode, reason: obj.reason as string };
-      if (obj.refId !== undefined) {
-        if (!isUuid(obj.refId)) fail('"refId" must be a UUID');
-        err.refId = (obj.refId as string).toLowerCase();
-      }
+      const err: ErrorMessage = { ...head, type: "error", code: obj.code as ErrorCode, reason: text("reason", MAX_TEXT_LENGTH) };
+      if (obj.refId !== undefined) err.refId = uuid("refId");
       return err;
     }
+
+    case "delivered": {
+      const d: DeliveredMessage = { ...head, type: "delivered", conversationId: u32("conversationId", 1), seq: u32("seq", 1) };
+      if (obj.by !== undefined) d.by = u32("by", 1);
+      return d;
+    }
+
+    case "sync_done":
+      return { ...head, type: "sync_done", seq: u32("seq", 0) };
   }
 }

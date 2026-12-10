@@ -23,12 +23,14 @@ import {
  *   └─────────┴──────┴───────┴──────────────────┴──────────────────┘
  *    0         1      2       3                  19              27
  *
- *   BODY, depends on the type (str8 = u8 length + UTF-8 bytes, str16 = u16 length + UTF-8 bytes)
- *     hello     userId str8
- *     hello_ok  protocol u8 (0 json, 1 custom), userId str8
- *     chat      to str8, [from str8 if flags bit 0], text str16
- *     ack       ackId 16 bytes, delivered u32
- *     error     code u8, [refId 16 bytes if flags bit 0], reason str16
+ *   BODY, depends on the type (str16 = u16 byte length + UTF-8 bytes)
+ *     hello      since u32, token str16
+ *     hello_ok   userId u32, protocol u8 (0 json, 1 custom)
+ *     chat       conversationId u32, [seq u32, from u32 if flags bit 0], text str16
+ *     ack        ackId 16 bytes, seq u32
+ *     error      code u8, [refId 16 bytes if flags bit 0], reason str16
+ *     delivered  conversationId u32, seq u32, [by u32 if flags bit 0]
+ *     sync_done  seq u32
  *
  * Field names never travel: their position says what they are. The UUID takes
  * 16 bytes instead of 36 characters and the timestamp 8 bytes instead of 13
@@ -36,11 +38,11 @@ import {
  * length is needed.
  */
 
-/** Wire numbers of the message types: 1 = hello, 2 = hello_ok, 3 = chat, 4 = ack, 5 = error. */
+/** Wire numbers of the message types: 1 hello, 2 hello_ok, 3 chat, 4 ack, 5 error, 6 delivered, 7 sync_done. */
 const TYPE_CODE = Object.fromEntries(MESSAGE_TYPES.map((t, i) => [t, i + 1])) as Record<MessageType, number>;
 const typeFromCode = (code: number): MessageType | undefined => MESSAGE_TYPES[code - 1];
 
-/** flags bit 0: the optional field of this type is present (chat: `from`, error: `refId`). */
+/** flags bit 0: the optional part of this type is present (chat: `seq` + `from`, error: `refId`, delivered: `by`). */
 const FLAG_OPTIONAL = 0x01;
 
 export const HEADER_BYTES = 27;
@@ -75,12 +77,6 @@ class Writer {
     if (b.length !== 16) throw new RangeError(`not a UUID: ${id}`);
     this.parts.push(b);
   }
-  str8(s: string) {
-    const b = Buffer.from(s, "utf8");
-    if (b.length > 0xff) throw new RangeError("string longer than 255 bytes");
-    this.u8(b.length);
-    this.parts.push(b);
-  }
   str16(s: string) {
     const b = Buffer.from(s, "utf8");
     if (b.length > 0xffff) throw new RangeError("string longer than 65535 bytes");
@@ -94,7 +90,10 @@ class Writer {
 
 function encode(m: ProtocolMessage): Buffer {
   const w = new Writer();
-  const hasOptional = (m.type === "chat" && m.from !== undefined) || (m.type === "error" && m.refId !== undefined);
+  const hasOptional =
+    (m.type === "chat" && m.seq !== undefined && m.from !== undefined) ||
+    (m.type === "error" && m.refId !== undefined) ||
+    (m.type === "delivered" && m.by !== undefined);
 
   w.u8(m.v);
   w.u8(TYPE_CODE[m.type]);
@@ -104,25 +103,37 @@ function encode(m: ProtocolMessage): Buffer {
 
   switch (m.type) {
     case "hello":
-      w.str8(m.userId);
+      w.u32(m.since);
+      w.str16(m.token);
       break;
     case "hello_ok":
+      w.u32(m.userId);
       w.u8(PROTOCOL_NAMES.indexOf(m.protocol));
-      w.str8(m.userId);
       break;
     case "chat":
-      w.str8(m.to);
-      if (m.from !== undefined) w.str8(m.from);
+      w.u32(m.conversationId);
+      if (hasOptional) {
+        w.u32(m.seq!);
+        w.u32(m.from!);
+      }
       w.str16(m.text);
       break;
     case "ack":
       w.uuid(m.ackId);
-      w.u32(m.delivered);
+      w.u32(m.seq);
       break;
     case "error":
       w.u8(ERROR_CODES.indexOf(m.code));
-      if (m.refId !== undefined) w.uuid(m.refId);
+      if (hasOptional) w.uuid(m.refId!);
       w.str16(m.reason);
+      break;
+    case "delivered":
+      w.u32(m.conversationId);
+      w.u32(m.seq);
+      if (hasOptional) w.u32(m.by!);
+      break;
+    case "sync_done":
+      w.u32(m.seq);
       break;
   }
   return w.toBuffer();
@@ -179,9 +190,6 @@ class Reader {
       return this.malformed("text is not valid UTF-8");
     }
   }
-  str8(): string {
-    return this.text(this.u8());
-  }
   str16(): string {
     return this.text(this.u16());
   }
@@ -205,7 +213,7 @@ function decode(payload: Payload): ProtocolMessage {
   r.refId = id;
   const ts = r.u64();
 
-  const usesFlag = type === "chat" || type === "error";
+  const usesFlag = type === "chat" || type === "error" || type === "delivered";
   if (flags & ~FLAG_OPTIONAL || (!usesFlag && flags !== 0)) {
     throw new ProtocolError("MALFORMED", "unknown flags set", id);
   }
@@ -215,25 +223,37 @@ function decode(payload: Payload): ProtocolMessage {
   const obj: Record<string, unknown> = { v, type, id, ts };
   switch (type) {
     case "hello":
-      obj.userId = r.str8();
+      obj.since = r.u32();
+      obj.token = r.str16();
       break;
     case "hello_ok":
+      obj.userId = r.u32();
       obj.protocol = PROTOCOL_NAMES[r.u8()];
-      obj.userId = r.str8();
       break;
     case "chat":
-      obj.to = r.str8();
-      if (hasOptional) obj.from = r.str8();
+      obj.conversationId = r.u32();
+      if (hasOptional) {
+        obj.seq = r.u32();
+        obj.from = r.u32();
+      }
       obj.text = r.str16();
       break;
     case "ack":
       obj.ackId = r.uuid();
-      obj.delivered = r.u32();
+      obj.seq = r.u32();
       break;
     case "error":
       obj.code = ERROR_CODES[r.u8()];
       if (hasOptional) obj.refId = r.uuid();
       obj.reason = r.str16();
+      break;
+    case "delivered":
+      obj.conversationId = r.u32();
+      obj.seq = r.u32();
+      if (hasOptional) obj.by = r.u32();
+      break;
+    case "sync_done":
+      obj.seq = r.u32();
       break;
   }
   r.end();

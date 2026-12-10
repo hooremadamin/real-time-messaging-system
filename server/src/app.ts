@@ -7,10 +7,12 @@ import express from "express";
 import { ConnectionManager } from "./connections/connectionManager.js";
 import { defaultConfig, type ServerConfig } from "./config.js";
 import type { MessageHandler } from "./messaging/handler.js";
-import { protocolHandler } from "./messaging/protocolHandler.js";
+import { createProtocolHandler } from "./messaging/protocolHandler.js";
 import { Metrics } from "./monitoring/metrics.js";
 import { registerMonitoringRoutes } from "./monitoring/routes.js";
 import { attachSocketServer } from "./socketServer.js";
+import { devAuthenticator } from "./storage/devAuthenticator.js";
+import { MemoryStore } from "./storage/memoryStore.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Built React app (Person 3). If present the server also serves it, so phones only need one URL.
@@ -26,7 +28,8 @@ export interface RunningServer {
 /** Builds and starts the whole server. Used by server.ts and by the automated tests. */
 export async function startServer(
   config: Partial<ServerConfig> = {},
-  handler: MessageHandler = protocolHandler,
+  // Default: in-memory storage and dev login, until Person 4's database and JWT login are connected.
+  handler: MessageHandler = createProtocolHandler({ store: new MemoryStore(), auth: devAuthenticator }),
 ): Promise<RunningServer> {
   const cfg = { ...defaultConfig, ...config };
   const app = express();
