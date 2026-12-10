@@ -23,7 +23,8 @@ export const MAX_TEXT_LENGTH = 10_000;
 /** Longest user id accepted, in characters. */
 export const MAX_USER_ID_LENGTH = 64;
 
-export type ProtocolName = "json" | "custom";
+export const PROTOCOL_NAMES = ["json", "custom"] as const;
+export type ProtocolName = (typeof PROTOCOL_NAMES)[number];
 
 export const MESSAGE_TYPES = ["hello", "hello_ok", "chat", "ack", "error"] as const;
 export type MessageType = (typeof MESSAGE_TYPES)[number];
@@ -35,6 +36,7 @@ export const ERROR_CODES = [
   "UNEXPECTED_TYPE", //  a client sent a type only the server may send
   "NOT_IDENTIFIED", //   chat sent before hello
   "INTERNAL",
+  "WRONG_PROTOCOL", //   a frame in the other protocol than the one this connection chose in its hello
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -143,7 +145,9 @@ export function validate(value: unknown): ProtocolMessage {
     throw new ProtocolError("INVALID", "message must be an object");
   }
   const obj = value as Record<string, unknown>;
-  const refId = isUuid(obj.id) ? obj.id : undefined;
+  // UUIDs are kept in lower case, so the same id written in upper case by one client
+  // still matches (the binary protocol cannot keep the case anyway).
+  const refId = isUuid(obj.id) ? obj.id.toLowerCase() : undefined;
   const fail = (reason: string): never => {
     throw new ProtocolError("INVALID", reason, refId);
   };
@@ -171,7 +175,7 @@ export function validate(value: unknown): ProtocolMessage {
       return { ...head, type: "hello", userId: userIdField("userId") };
 
     case "hello_ok":
-      if (obj.protocol !== "json" && obj.protocol !== "custom") fail('"protocol" must be "json" or "custom"');
+      if (!(PROTOCOL_NAMES as readonly unknown[]).includes(obj.protocol)) fail('"protocol" must be "json" or "custom"');
       return { ...head, type: "hello_ok", userId: userIdField("userId"), protocol: obj.protocol as ProtocolName };
 
     case "chat": {
@@ -187,7 +191,7 @@ export function validate(value: unknown): ProtocolMessage {
       if (!Number.isSafeInteger(obj.delivered) || (obj.delivered as number) < 0) {
         fail('"delivered" must be a whole number of 0 or more');
       }
-      return { ...head, type: "ack", ackId: obj.ackId as string, delivered: obj.delivered as number };
+      return { ...head, type: "ack", ackId: (obj.ackId as string).toLowerCase(), delivered: obj.delivered as number };
 
     case "error": {
       if (typeof obj.code !== "string" || !(ERROR_CODES as readonly string[]).includes(obj.code)) fail("unknown error code");
@@ -195,7 +199,7 @@ export function validate(value: unknown): ProtocolMessage {
       const err: ErrorMessage = { ...head, type: "error", code: obj.code as ErrorCode, reason: obj.reason as string };
       if (obj.refId !== undefined) {
         if (!isUuid(obj.refId)) fail('"refId" must be a UUID');
-        err.refId = obj.refId as string;
+        err.refId = (obj.refId as string).toLowerCase();
       }
       return err;
     }

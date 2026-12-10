@@ -185,11 +185,12 @@ describe("server speaking the JSON protocol", () => {
     a.socket.close();
   });
 
-  it("a binary frame is refused (the custom protocol is not wired in yet)", async () => {
-    const a = await TestClient.login(server.port, "pBinary");
-    a.socket.send(Buffer.from([1, 2, 3]));
-    const err = JSON.parse(await a.waitFor((m) => m.includes('"error"')));
-    assert.equal(err.code, "MALFORMED");
+  it("upper-case ids are accepted and acked in lower case", async () => {
+    const a = await TestClient.login(server.port, "pUpper");
+    const m = build.chat("nobody", "x");
+    a.send({ ...m, id: m.id.toUpperCase() });
+    const ack = JSON.parse(await a.waitFor((s) => s.includes('"ack"')));
+    assert.equal(ack.ackId, m.id);
     a.socket.close();
   });
 });

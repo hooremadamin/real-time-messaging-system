@@ -1,16 +1,46 @@
 import { WebSocket } from "ws";
-import { build } from "../src/protocols/message.js";
+import type { Codec } from "../src/protocols/codec.js";
+import { customCodec } from "../src/protocols/customCodec.js";
+import { jsonCodec } from "../src/protocols/jsonCodec.js";
+import { build, type ProtocolMessage, type ProtocolName } from "../src/protocols/message.js";
 
-/** Test client that records every frame it receives. */
+interface ClientOptions {
+  autoPong?: boolean;
+  /** Protocol this client sends in (default JSON). */
+  protocol?: ProtocolName;
+}
+
+/**
+ * Test client that records every frame it receives.
+ * Binary frames are decoded with the custom protocol and recorded as JSON text,
+ * so the same checks work whichever protocol a client uses.
+ */
 export class TestClient {
   readonly received: string[] = [];
-  private constructor(readonly socket: WebSocket) {
-    socket.on("message", (d) => this.received.push(d.toString()));
+  /** Byte size of every frame received, in order. */
+  readonly receivedSizes: number[] = [];
+  /** Whether every frame received was binary, in order. */
+  readonly receivedBinary: boolean[] = [];
+  private constructor(
+    readonly socket: WebSocket,
+    readonly codec: Codec,
+  ) {
+    socket.on("message", (d, isBinary) => {
+      const frame = d as Buffer;
+      this.receivedSizes.push(frame.length);
+      this.receivedBinary.push(isBinary);
+      if (!isBinary) return void this.received.push(frame.toString());
+      try {
+        this.received.push(JSON.stringify(customCodec.decode(frame)));
+      } catch (error) {
+        this.received.push(JSON.stringify({ undecodable: (error as Error).message }));
+      }
+    });
   }
 
-  static async connect(port: number, opts: { autoPong?: boolean } = {}): Promise<TestClient> {
+  static async connect(port: number, opts: ClientOptions = {}): Promise<TestClient> {
     const socket = new WebSocket(`ws://127.0.0.1:${port}`, { autoPong: opts.autoPong ?? true });
-    const client = new TestClient(socket);
+    const client = new TestClient(socket, opts.protocol === "custom" ? customCodec : jsonCodec);
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
       socket.once("error", reject);
@@ -19,22 +49,29 @@ export class TestClient {
   }
 
   /** Connect and identify as `userId` (waits for the server's hello_ok). */
-  static async login(port: number, userId: string, opts: { autoPong?: boolean } = {}): Promise<TestClient> {
+  static async login(port: number, userId: string, opts: ClientOptions = {}): Promise<TestClient> {
     const client = await TestClient.connect(port, opts);
     client.send(build.hello(userId));
     await client.waitFor((m) => m.includes("hello_ok"));
     return client;
   }
 
-  /** Send a chat message in the JSON protocol. Returns its message id. */
+  /** Send a chat message in this client's protocol. Returns its message id. */
   chat(to: string, text: string): string {
     const message = build.chat(to, text);
     this.send(message);
     return message.id;
   }
 
+  /**
+   * A string or Buffer is sent as it is (a raw text or binary frame).
+   * An object is encoded in this client's protocol; for the JSON protocol it is
+   * sent with JSON.stringify unchecked, so tests can send invalid messages.
+   */
   send(obj: unknown): void {
-    this.socket.send(typeof obj === "string" ? obj : JSON.stringify(obj));
+    if (typeof obj === "string" || Buffer.isBuffer(obj)) this.socket.send(obj);
+    else if (this.codec === jsonCodec) this.socket.send(JSON.stringify(obj));
+    else this.socket.send(this.codec.encode(obj as ProtocolMessage));
   }
 
   async waitFor(predicate: (m: string) => boolean, timeoutMs = 2000): Promise<string> {

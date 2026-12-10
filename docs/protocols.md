@@ -1,6 +1,6 @@
 # Application-Layer Protocols (Person 2)
 
-Status: **Protocol 1 (JSON) done.** Protocol 2 (custom binary), choosing the protocol per connection, and reliability (retries, duplicate detection) are next.
+Status: **Protocol 1 (JSON) and Protocol 2 (custom binary) done, selectable per connection.** Reliability (retries, duplicate detection) and the full comparison are next.
 
 ## Where the protocols sit
 
@@ -19,7 +19,8 @@ The WebSocket layer moves frames and never looks inside them. A **codec** (`serv
 | `protocols/message.ts` | The shared message model: types, builders, validation |
 | `protocols/codec.ts` | The interface both protocols implement: `encode` / `decode` |
 | `protocols/jsonCodec.ts` | Protocol 1: JSON |
-| `messaging/protocolHandler.ts` | Decodes each frame, acts on it, encodes the replies |
+| `protocols/customCodec.ts` | Protocol 2: custom binary |
+| `messaging/protocolHandler.ts` | Picks the protocol, decodes each frame, acts on it, encodes the replies |
 
 ## The message model (shared by both protocols)
 
@@ -44,9 +45,11 @@ Every message = **header** (same for every type) + **body** (depends on the type
 | `ack` | server → sender | `ackId` (the `id` of the chat message being acknowledged), `delivered` (number of the recipient's devices it was sent to; `0` = recipient offline) |
 | `error` | server → client | `code`, `reason` (readable text), `refId` (id of the faulty message, when it could be read) |
 
-**Error codes:** `MALFORMED` (could not be decoded), `INVALID` (a field is missing or wrong), `UNSUPPORTED_VERSION`, `UNEXPECTED_TYPE` (a client sent a server-only type), `NOT_IDENTIFIED` (chat before hello), `INTERNAL`.
+**Error codes:** `MALFORMED` (could not be decoded), `INVALID` (a field is missing or wrong), `UNSUPPORTED_VERSION`, `UNEXPECTED_TYPE` (a client sent a server-only type), `NOT_IDENTIFIED` (chat before hello), `INTERNAL`, `WRONG_PROTOCOL` (a frame in the other protocol than the connection chose).
 
-Fields that are not part of the protocol are dropped when a message is decoded.
+Fields that are not part of the protocol are dropped when a message is decoded. UUIDs are stored in lower case, so `ABC…` and `abc…` are the same id.
+
+Both protocols decode into a plain object and then run the **same validation**, so they accept and reject exactly the same messages.
 
 ## Protocol 1: JSON
 
@@ -73,14 +76,81 @@ server → alice   {"v":1,"type":"ack","id":"…d4","ts":…,"ackId":"…c3","de
 
 The forwarded chat keeps the sender's `id`, so the sender, the server and the recipient all refer to the message by the same id.
 
+## Protocol 2: custom binary
+
+One message = one WebSocket **binary** frame. Field names are never sent: a field's **position** says what it is. All numbers are big-endian (network byte order).
+
+**Header: 27 bytes, the same for every type**
+
+| Offset | Size | Field | Encoding |
+|---|---|---|---|
+| 0 | 1 | version | `u8`, currently `1` |
+| 1 | 1 | type | `u8`: 1 hello, 2 hello_ok, 3 chat, 4 ack, 5 error |
+| 2 | 1 | flags | bit 0 = the type's optional field is present (chat: `from`, error: `refId`); other bits must be 0 |
+| 3 | 16 | id | the UUID's 16 raw bytes |
+| 19 | 8 | ts | `u64`, milliseconds since 1970 |
+
+**Body: depends on the type**
+
+`str8` = `u8` byte length + UTF-8 bytes (user ids, max 64 characters ≤ 192 bytes). `str16` = `u16` byte length + UTF-8 bytes (texts, max 10 000 characters ≤ 30 000 bytes).
+
+| Type | Body, in order |
+|---|---|
+| hello | `userId` str8 |
+| hello_ok | `protocol` u8 (0 json, 1 custom), `userId` str8 |
+| chat | `to` str8, `from` str8 (only if flags bit 0), `text` str16 |
+| ack | `ackId` 16 bytes, `delivered` u32 |
+| error | `code` u8 (position in the error-code list above, from 0), `refId` 16 bytes (only if flags bit 0), `reason` str16 |
+
+No total length is sent: the WebSocket frame already marks where a message ends.
+
+**Example**: chat `"hi"` to `"bob"`, 35 bytes (107 bytes in JSON):
+
+```
+01 03 00 | 3f2b8c1e 9a4d 4f6b 8e2a 1c5d7e9f0a3b | 0000019b0c7a4800 | 03 626f62 | 0002 6869
+ver type   id (16 bytes)                          ts (8 bytes)       to="bob"   text="hi"
+    flags
+```
+
+**Decoding is defensive.** Every read checks the frame is long enough. A truncated frame, extra bytes at the end, unknown flags, an unknown type, error code or protocol number, or invalid UTF-8 is refused with an `error`, never a crash. A test feeds 5 000 random frames to the decoder to check this.
+
+- **Pros:** much smaller (no field names, UUID in 16 bytes not 36 characters, timestamp in 8 bytes not 13 digits), and fixed positions make the header quick to read.
+- **Cons:** not readable without a decoder, both sides must agree exactly on the layout, and every change needs a new version number.
+
+## Choosing the protocol
+
+The kind of WebSocket frame says which protocol a message is in: **text frame = JSON, binary frame = custom.**
+
+1. The client picks a protocol by sending its `hello` in it. That becomes the connection's protocol, and the server answers `hello_ok` with `protocol` set.
+2. From then on, every reply and every message forwarded to that connection is encoded in its protocol. A frame in the other protocol is refused with `WRONG_PROTOCOL`.
+3. A new `hello` in the other protocol switches the connection.
+4. Before `hello`, errors are answered in the protocol the client just used.
+
+The server decodes each message **once** and re-encodes it **per recipient**, so a phone using JSON and a phone using the custom protocol can chat with each other. A user with one device on each protocol gets the message on both, each in its own format.
+
+## First measurements (loopback, one run each)
+
+From `npm run bench -- ws://localhost:3000 2000 64 <mode> <protocol>` on the laptop alone. One run each, so the numbers are rough; repeat them and measure over real Wi-Fi for the report.
+
+| Protocol | Mode | Chat frame sent | Chat frame received | Avg latency | Throughput |
+|---|---|---|---|---|---|
+| JSON | sequential | 187 B | 218 B | 0.044 ms | 22 199 msg/s |
+| Custom | sequential | 115 B | 137 B | 0.055 ms | 17 617 msg/s |
+| JSON | burst | 187 B | 218 B | 15.4 ms | 64 192 msg/s |
+| Custom | burst | 115 B | 137 B | 20.9 ms | 37 760 msg/s |
+
+With 64 characters of text, the custom frames are 37–39 % smaller. Text is sent the same way in both, so the saving is bigger for short messages: 35 B vs 107 B for `"hi"` (67 % smaller).
+
+On loopback the custom protocol is **slower**, because no network is involved and only processing time counts. `JSON.stringify` / `JSON.parse` are built into the JavaScript engine, while the binary encoder is plain TypeScript that builds the frame from many small pieces. Over Wi-Fi, where every byte takes time to send, the smaller frames should matter more. Measuring that is part of the comparison step. The encoder can also be made faster by writing into one buffer instead of joining pieces.
+
 ## Notes for the client (Person 3)
 
 - Generate message ids with `crypto.getRandomValues`, not `crypto.randomUUID`. Phones open the app over plain `http://<laptop-IP>`, which browsers do not treat as a secure context, and `randomUUID` only exists in secure contexts.
-- The server's first frame, `{"type":"connected","clientId":…}`, comes from the transport layer (Person 1) and is not a protocol message.
+- The server's first frame, `{"type":"connected","clientId":…}`, comes from the transport layer (Person 1). It is always a JSON text frame and is not a protocol message: a client using the custom protocol should ignore text frames until its `hello_ok`.
+- For the custom protocol, set `socket.binaryType = "arraybuffer"` in the browser.
 
 ## Still to do
 
-- Protocol 2: compact binary format, sent as WebSocket binary frames.
-- Choosing the protocol per connection.
 - Reliability: client retries with the same `id`, duplicate detection on the server, delivery acks from the recipient, connection to Person 4's storage and offline sync.
-- Comparison: average latency, message size and throughput for both protocols.
+- Comparison: repeated runs over real Wi-Fi, with short and long texts.
+- A client-side copy of both codecs for the React app (Person 3).
