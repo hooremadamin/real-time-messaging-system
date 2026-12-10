@@ -1,4 +1,5 @@
 import { WebSocket } from "ws";
+import { build } from "../src/protocols/message.js";
 
 /** Test client that records every frame it receives. */
 export class TestClient {
@@ -20,9 +21,16 @@ export class TestClient {
   /** Connect and identify as `userId` (waits for the server's hello_ok). */
   static async login(port: number, userId: string, opts: { autoPong?: boolean } = {}): Promise<TestClient> {
     const client = await TestClient.connect(port, opts);
-    client.send({ type: "hello", userId });
+    client.send(build.hello(userId));
     await client.waitFor((m) => m.includes("hello_ok"));
     return client;
+  }
+
+  /** Send a chat message in the JSON protocol. Returns its message id. */
+  chat(to: string, text: string): string {
+    const message = build.chat(to, text);
+    this.send(message);
+    return message.id;
   }
 
   send(obj: unknown): void {

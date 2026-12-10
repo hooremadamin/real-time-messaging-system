@@ -10,6 +10,8 @@
  */
 import { performance } from "node:perf_hooks";
 import { WebSocket } from "ws";
+import { jsonCodec } from "../src/protocols/jsonCodec.js";
+import { build } from "../src/protocols/message.js";
 
 const url = process.argv[2] ?? "ws://localhost:3000";
 const count = Number(process.argv[3] ?? 200);
@@ -21,7 +23,7 @@ const open = (userId: string) =>
     const ws = new WebSocket(url);
     ws.once("error", reject);
     ws.once("open", () => {
-      ws.send(JSON.stringify({ type: "hello", userId }));
+      ws.send(jsonCodec.encode(build.hello(userId)));
       ws.once("message", () => ws.once("message", () => resolve(ws))); // "connected" then "hello_ok"
     });
   });
@@ -32,22 +34,24 @@ const receiver = await open(receiverName);
 
 const padding = "x".repeat(Math.max(0, size));
 const latencies: number[] = [];
-let next = 0;
+// Send time of each message id, kept on this side so the timing does not add bytes to the message.
+const sentAt = new Map<string, number>();
 let startedAt = 0;
 
 const done = new Promise<void>((resolve) => {
   receiver.on("message", (data) => {
-    const msg = JSON.parse(data.toString());
-    if (msg.type !== "message") return;
-    latencies.push(performance.now() - msg.sentAt);
+    const msg = jsonCodec.decode(data.toString());
+    if (msg.type !== "chat") return;
+    latencies.push(performance.now() - sentAt.get(msg.id)!);
     if (latencies.length === count) resolve();
     else if (mode === "sequential") sendOne();
   });
 });
 
 function sendOne() {
-  const id = String(++next);
-  sender.send(JSON.stringify({ type: "message", id, to: receiverName, sentAt: performance.now(), text: padding }));
+  const message = build.chat(receiverName, padding);
+  sentAt.set(message.id, performance.now());
+  sender.send(jsonCodec.encode(message));
 }
 
 startedAt = performance.now();

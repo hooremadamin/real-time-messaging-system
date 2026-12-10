@@ -7,7 +7,7 @@ import express from "express";
 import { ConnectionManager } from "./connections/connectionManager.js";
 import { defaultConfig, type ServerConfig } from "./config.js";
 import type { MessageHandler } from "./messaging/handler.js";
-import { stubHandler } from "./messaging/stubHandler.js";
+import { protocolHandler } from "./messaging/protocolHandler.js";
 import { Metrics } from "./monitoring/metrics.js";
 import { registerMonitoringRoutes } from "./monitoring/routes.js";
 import { attachSocketServer } from "./socketServer.js";
@@ -26,7 +26,7 @@ export interface RunningServer {
 /** Builds and starts the whole server. Used by server.ts and by the automated tests. */
 export async function startServer(
   config: Partial<ServerConfig> = {},
-  handler: MessageHandler = stubHandler,
+  handler: MessageHandler = protocolHandler,
 ): Promise<RunningServer> {
   const cfg = { ...defaultConfig, ...config };
   const app = express();
