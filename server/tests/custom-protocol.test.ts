@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import type { RunningServer } from "../src/app.js";
+import { frameSize, webSocketHeaderSize } from "../../protocol/src/codec.js";
+import { customCodec as sharedCustomCodec } from "../../protocol/src/customCodec.js";
+import { jsonCodec as sharedJsonCodec } from "../../protocol/src/jsonCodec.js";
 import { customCodec, HEADER_BYTES } from "../src/protocols/customCodec.js";
 import { jsonCodec } from "../src/protocols/jsonCodec.js";
 import {
   build,
   MAX_TEXT_LENGTH,
   MAX_U32,
+  MESSAGE_TYPES,
   newMessageId,
   ProtocolError,
   type ErrorCode,
@@ -29,8 +33,8 @@ describe("custom protocol: encoding and decoding", () => {
     const samples: ProtocolMessage[] = [
       build.hello("dev-1"),
       build.hello("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig", MAX_U32),
-      build.helloOk(1, "json"),
-      build.helloOk(MAX_U32, "custom"),
+      build.helloOk(1, "json", newMessageId()),
+      build.helloOk(MAX_U32, "custom", newMessageId()),
       build.chat(7, "hi"),
       build.chat(7, ""),
       build.storedChat(stored),
@@ -41,6 +45,8 @@ describe("custom protocol: encoding and decoding", () => {
       build.delivered(7, 42, 3),
       build.syncDone(0),
       build.syncDone(MAX_U32),
+      build.ping(),
+      build.pong(newMessageId()),
     ];
     for (const m of samples) {
       const frame = customCodec.encode(m);
@@ -121,7 +127,115 @@ describe("custom protocol: encoding and decoding", () => {
     assertProtocolError(() => customCodec.decode(patch(chat, 2, 0x80)), "MALFORMED");
     assertProtocolError(() => customCodec.decode(patch(build.hello("a"), 2, 1)), "MALFORMED");
     assertProtocolError(() => customCodec.decode(patch(build.error("INVALID", "x"), 27, 200)), "INVALID");
-    assertProtocolError(() => customCodec.decode(patch(build.helloOk(1, "json"), 31, 7)), "INVALID");
+    assertProtocolError(() => customCodec.decode(patch(build.helloOk(1, "json", newMessageId()), 31, 7)), "INVALID");
+  });
+
+  it("keeps the type codes 1..7 unchanged; ping is 8 and pong is 9", () => {
+    const expected = ["hello", "hello_ok", "chat", "ack", "error", "delivered", "sync_done", "ping", "pong"];
+    assert.deepEqual([...MESSAGE_TYPES], expected);
+    const samples: ProtocolMessage[] = [
+      build.hello("a"),
+      build.helloOk(1, "json", newMessageId()),
+      build.chat(1, "x"),
+      build.ack(newMessageId(), 1),
+      build.error("INVALID", "x"),
+      build.delivered(1, 1),
+      build.syncDone(0),
+      build.ping(),
+      build.pong(newMessageId()),
+    ];
+    samples.forEach((m, i) => assert.equal(encode(m)[1], i + 1, m.type));
+  });
+
+  it("a ping is the 27-byte header alone, a pong adds the 16-byte ping id", () => {
+    const ping = build.ping();
+    const pingFrame = encode(ping);
+    assert.equal(HEADER_BYTES, 27);
+    assert.equal(pingFrame.length, HEADER_BYTES);
+    assert.equal(pingFrame[1], 8);
+    assert.equal(pingFrame[2], 0, "no flags");
+
+    const pong = build.pong(ping.id);
+    const pongFrame = encode(pong);
+    assert.equal(pongFrame.length, HEADER_BYTES + 16);
+    assert.equal(pongFrame[1], 9);
+    assert.equal(pongFrame.subarray(27).toString("hex"), ping.id.replace(/-/g, ""));
+    assert.deepEqual(customCodec.decode(pongFrame), pong);
+
+    assertProtocolError(() => customCodec.decode(Buffer.concat([pingFrame, Buffer.of(0)])), "MALFORMED");
+    assertProtocolError(() => customCodec.decode(pongFrame.subarray(0, pongFrame.length - 1)), "MALFORMED");
+    const flagged = Buffer.from(pingFrame);
+    flagged[2] = 1;
+    assertProtocolError(() => customCodec.decode(flagged), "MALFORMED");
+  });
+
+  it("reports the message id when refusing an unknown type or version", () => {
+    const m = build.chat(1, "hi");
+    for (const [offset, value, code] of [
+      [1, 99, "INVALID"],
+      [1, 0, "INVALID"],
+      [0, 2, "UNSUPPORTED_VERSION"],
+    ] as const) {
+      const f = Buffer.from(encode(m));
+      f[offset] = value;
+      assert.throws(
+        () => customCodec.decode(f),
+        (e: unknown) => e instanceof ProtocolError && e.code === code && e.refId === m.id,
+        `${offset}=${value}`,
+      );
+    }
+    // Too short to hold an id: still refused, just without one.
+    assert.throws(
+      () => customCodec.decode(Buffer.of(1, 99, 0)),
+      (e: unknown) => e instanceof ProtocolError && e.code === "INVALID" && e.refId === undefined,
+    );
+  });
+
+  it("refuses to encode an unknown type, error code or protocol instead of writing garbage", () => {
+    const bogus = (m: ProtocolMessage, patch: Record<string, unknown>) => ({ ...m, ...patch }) as unknown as ProtocolMessage;
+    assertProtocolError(() => customCodec.encode(bogus(build.chat(1, "x"), { type: "shout" })), "INVALID");
+    assertProtocolError(() => customCodec.encode(bogus(build.error("INVALID", "x"), { code: "WHATEVER" })), "INVALID");
+    assertProtocolError(() => customCodec.encode(bogus(build.helloOk(1, "json", newMessageId()), { protocol: "xml" })), "INVALID");
+  });
+
+  it("frameSize gives the exact bytes on the wire for both protocols", () => {
+    for (const m of [build.ping(), build.pong(newMessageId()), build.storedChat({ ...stored, text: "مرحبا 😀" }), build.hello("dev-1", 5)]) {
+      assert.equal(frameSize(sharedCustomCodec, m), encode(m).length, m.type);
+      assert.equal(frameSize(sharedJsonCodec, m), Buffer.byteLength(jsonCodec.encode(m) as string, "utf8"), m.type);
+    }
+    assert.equal(frameSize(sharedCustomCodec, build.ping()), HEADER_BYTES);
+  });
+
+  it("webSocketHeaderSize follows RFC 6455 (2, 4 or 10 bytes, plus 4 for the client's mask)", () => {
+    assert.equal(webSocketHeaderSize(125, false), 2);
+    assert.equal(webSocketHeaderSize(126, false), 4);
+    assert.equal(webSocketHeaderSize(65535, true), 8);
+    assert.equal(webSocketHeaderSize(65536, false), 10);
+    // A typical chat: JSON is over 125 bytes, custom is not, so their headers differ.
+    const chat = build.storedChat({ ...stored, text: "see you at the library at 5?" });
+    assert.ok(frameSize(sharedJsonCodec, chat) > 125 && frameSize(sharedCustomCodec, chat) <= 125);
+  });
+
+  it("hello_ok carries the logId in both protocols (16 bytes in the custom one)", () => {
+    const logId = newMessageId();
+    const m = build.helloOk(7, "custom", logId);
+    assert.equal((customCodec.decode(encode(m)) as { logId: string }).logId, logId);
+    assert.equal((jsonCodec.decode(jsonCodec.encode(m)) as { logId: string }).logId, logId);
+    assert.equal(encode(m).length, HEADER_BYTES + 4 + 1 + 16);
+    const { logId: _, ...withoutLogId } = m;
+    assertProtocolError(() => jsonCodec.decode(JSON.stringify(withoutLogId)), "INVALID");
+  });
+
+  it("a lone UTF-16 surrogate is refused by both protocols alike (UTF-8 cannot carry it)", () => {
+    for (const bad of ["a\ud800b", "end\ud83d", "\ude00start"]) {
+      const chat = build.chat(1, bad);
+      assertProtocolError(() => jsonCodec.decode(JSON.stringify(chat)), "INVALID");
+      assertProtocolError(() => customCodec.encode(chat), "INVALID");
+    }
+    // Proper pairs (emoji) are fine and arrive the same in both.
+    const ok = build.storedChat({ ...stored, text: "a😀b👍🏽" });
+    assert.equal((customCodec.decode(encode(ok)) as { text: string }).text, "a😀b👍🏽");
+    assert.equal((jsonCodec.decode(jsonCodec.encode(ok)) as { text: string }).text, "a😀b👍🏽");
   });
 
   it("refuses invalid UTF-8 text", () => {

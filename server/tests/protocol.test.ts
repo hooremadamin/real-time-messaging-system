@@ -9,6 +9,7 @@ import {
   MAX_U32,
   newMessageId,
   ProtocolError,
+  SERVER_ONLY_TYPES,
   validate,
   type ErrorCode,
   type ProtocolMessage,
@@ -29,7 +30,7 @@ describe("message model", () => {
     const samples: ProtocolMessage[] = [
       build.hello("dev-1"),
       build.hello("a.jwt.token", 99),
-      build.helloOk(1, "json"),
+      build.helloOk(1, "json", newMessageId()),
       build.chat(7, "hi"),
       build.storedChat(stored),
       build.ack(newMessageId(), 42),
@@ -39,6 +40,8 @@ describe("message model", () => {
       build.delivered(7, 42, 3),
       build.syncDone(0),
       build.syncDone(42),
+      build.ping(),
+      build.pong(newMessageId()),
     ];
     for (const m of samples) assert.deepEqual(validate(m), m);
   });
@@ -103,6 +106,41 @@ describe("message model", () => {
     const upper = validate({ ...m, id: m.id.toUpperCase(), ackId: m.ackId.toUpperCase() });
     assert.equal(upper.id, m.id);
     assert.equal((upper as typeof m).ackId, m.ackId);
+  });
+});
+
+describe("ping and pong", () => {
+  it("a ping is a header only; a pong carries the id of the ping it answers", () => {
+    const ping = build.ping();
+    assert.deepEqual(Object.keys(ping).sort(), ["id", "ts", "type", "v"]);
+    const pong = build.pong(ping.id);
+    assert.equal(pong.type, "pong");
+    assert.equal(pong.pingId, ping.id);
+    assert.notEqual(pong.id, ping.id, "the pong has its own id");
+  });
+
+  it("pong is a server-only type, ping is not", () => {
+    assert.ok(SERVER_ONLY_TYPES.includes("pong"));
+    assert.ok(!SERVER_ONLY_TYPES.includes("ping"));
+  });
+
+  it("a pong without a valid pingId is refused, with the pong's id", () => {
+    const pong = build.pong(newMessageId());
+    for (const bad of [{ ...pong, pingId: "nope" }, { ...pong, pingId: undefined }]) {
+      assert.throws(
+        () => validate(bad),
+        (e: unknown) => e instanceof ProtocolError && e.code === "INVALID" && e.refId === pong.id,
+      );
+    }
+  });
+
+  it("round-trips through the JSON protocol, in the documented shape", () => {
+    const ping = build.ping();
+    const pong = build.pong(ping.id);
+    assert.deepEqual(jsonCodec.decode(jsonCodec.encode(ping)), ping);
+    assert.deepEqual(jsonCodec.decode(jsonCodec.encode(pong)), pong);
+    assert.deepEqual(Object.keys(JSON.parse(jsonCodec.encode(pong) as string)), ["v", "type", "id", "ts", "pingId"]);
+    assert.equal(JSON.parse(jsonCodec.encode(ping) as string).type, "ping");
   });
 });
 
@@ -255,7 +293,7 @@ describe("server speaking the JSON protocol", () => {
 
   it("server-only message types sent by a client are refused", async () => {
     const a = await login(newUserId());
-    for (const m of [build.ack(newMessageId(), 1), build.syncDone(1), build.helloOk(1, "json")]) a.send(m);
+    for (const m of [build.ack(newMessageId(), 1), build.syncDone(1), build.helloOk(1, "json", newMessageId())]) a.send(m);
     await sleep(50);
     const codes = a.messagesOfType("error").map((e) => e.code);
     assert.deepEqual(codes, ["UNEXPECTED_TYPE", "UNEXPECTED_TYPE", "UNEXPECTED_TYPE"]);

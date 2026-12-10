@@ -5,6 +5,7 @@ import {
   PROTOCOL_NAMES,
   PROTOCOL_VERSION,
   ProtocolError,
+  isWellFormed,
   validate,
   type MessageType,
   type ProtocolMessage,
@@ -24,12 +25,28 @@ import {
  *
  *   BODY, depends on the type (str16 = u16 byte length + UTF-8 bytes)
  *     hello      since u32, token str16
- *     hello_ok   userId u32, protocol u8 (0 json, 1 custom)
+ *     hello_ok   userId u32, protocol u8 (0 json, 1 custom), logId 16 bytes
  *     chat       conversationId u32, [seq u32, from u32 if flags bit 0], text str16
  *     ack        ackId 16 bytes, seq u32
  *     error      code u8, [refId 16 bytes if flags bit 0], reason str16
  *     delivered  conversationId u32, seq u32, [by u32 if flags bit 0]
  *     sync_done  seq u32
+ *     ping       (no body: the header alone, 27 bytes)
+ *     pong       pingId 16 bytes
+ *
+ *   TYPE CODES (u8 at offset 1)
+ *     1 hello, 2 hello_ok, 3 chat, 4 ack, 5 error, 6 delivered, 7 sync_done, 8 ping, 9 pong
+ *
+ *   ERROR CODES (the u8 `code` of an error body)
+ *     0 MALFORMED            could not be decoded at all
+ *     1 INVALID              decoded, but a field is missing or wrong
+ *     2 UNSUPPORTED_VERSION  the version byte is not 1
+ *     3 UNEXPECTED_TYPE      a client sent a type only the server may send
+ *     4 NOT_IDENTIFIED       chat or delivered sent before a successful hello
+ *     5 INTERNAL             the server failed (for example the database)
+ *     6 WRONG_PROTOCOL       a frame in the other protocol than the connection chose
+ *     7 UNAUTHORIZED         the login token is missing, expired or forged
+ *     8 NOT_MEMBER           the user is not a member of that conversation
  *
  * Field names never travel: their position says what they are. The UUID takes
  * 16 bytes instead of 36 characters and the timestamp 8 bytes instead of 13
@@ -37,14 +54,27 @@ import {
  * length is needed.
  */
 
-/** Wire numbers of the message types: 1 hello, 2 hello_ok, 3 chat, 4 ack, 5 error, 6 delivered, 7 sync_done. */
-const TYPE_CODE = Object.fromEntries(MESSAGE_TYPES.map((t, i) => [t, i + 1])) as Record<MessageType, number>;
+/** Wire numbers of the message types: 1 hello, 2 hello_ok, 3 chat, 4 ack, 5 error, 6 delivered, 7 sync_done, 8 ping, 9 pong. */
 const typeFromCode = (code: number): MessageType | undefined => MESSAGE_TYPES[code - 1];
 
 /** flags bit 0: the optional part of this type is present (chat: `seq` + `from`, error: `refId`, delivered: `by`). */
 const FLAG_OPTIONAL = 0x01;
 
 export const HEADER_BYTES = 27;
+
+/** Where the 16-byte message id sits in the header. */
+const ID_OFFSET = 3;
+
+/**
+ * The wire number of `value` in an enum list (a type, error code or protocol
+ * name). An unknown value is refused instead of being written as garbage
+ * (indexOf gives -1, which a u8 would silently turn into 255).
+ */
+function enumCode(list: readonly string[], value: string, what: string, refId?: string): number {
+  const i = list.indexOf(value);
+  if (i < 0) throw new ProtocolError("INVALID", `unknown ${what} "${value}"`, refId);
+  return i;
+}
 
 // ---------------------------------------------------------------------------
 // Writing
@@ -89,6 +119,9 @@ class Writer {
     for (let i = 0; i < 16; i++) this.bytes[at + i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
   }
   str16(s: string) {
+    // TextEncoder would quietly turn a lone surrogate into U+FFFD, while JSON keeps it:
+    // refuse it, so both protocols always carry the same text.
+    if (!isWellFormed(s)) throw new ProtocolError("INVALID", "text contains a lone UTF-16 surrogate, which UTF-8 cannot carry");
     const b = utf8Encoder.encode(s);
     if (b.length > 0xffff) throw new RangeError("string longer than 65535 bytes");
     this.u16(b.length);
@@ -108,7 +141,7 @@ function encode(m: ProtocolMessage): Uint8Array {
     (m.type === "delivered" && m.by !== undefined);
 
   w.u8(m.v);
-  w.u8(TYPE_CODE[m.type]);
+  w.u8(enumCode(MESSAGE_TYPES, m.type, "message type", m.id) + 1);
   w.u8(hasOptional ? FLAG_OPTIONAL : 0);
   w.uuid(m.id);
   w.u64(m.ts);
@@ -120,7 +153,8 @@ function encode(m: ProtocolMessage): Uint8Array {
       break;
     case "hello_ok":
       w.u32(m.userId);
-      w.u8(PROTOCOL_NAMES.indexOf(m.protocol));
+      w.u8(enumCode(PROTOCOL_NAMES, m.protocol, "protocol", m.id));
+      w.uuid(m.logId);
       break;
     case "chat":
       w.u32(m.conversationId);
@@ -135,7 +169,7 @@ function encode(m: ProtocolMessage): Uint8Array {
       w.u32(m.seq);
       break;
     case "error":
-      w.u8(ERROR_CODES.indexOf(m.code));
+      w.u8(enumCode(ERROR_CODES, m.code, "error code", m.id));
       if (hasOptional) w.uuid(m.refId!);
       w.str16(m.reason);
       break;
@@ -146,6 +180,11 @@ function encode(m: ProtocolMessage): Uint8Array {
       break;
     case "sync_done":
       w.u32(m.seq);
+      break;
+    case "ping":
+      break; // header only
+    case "pong":
+      w.uuid(m.pingId);
       break;
   }
   return w.toBytes();
@@ -215,6 +254,17 @@ class Reader {
   }
 }
 
+/**
+ * The message id of a frame that is being refused before its header was fully
+ * read (unknown version or type), if the 16 id bytes are there, so the error
+ * can still point at the message, as the JSON protocol does.
+ */
+function peekId(frame: Uint8Array): string | undefined {
+  if (frame.length < ID_OFFSET + 16) return undefined;
+  const r = new Reader(frame.subarray(ID_OFFSET, ID_OFFSET + 16));
+  return r.uuid();
+}
+
 function decode(frame: Frame): ProtocolMessage {
   if (typeof frame === "string") {
     throw new ProtocolError("MALFORMED", "the custom protocol uses binary frames, but a text frame arrived");
@@ -222,9 +272,11 @@ function decode(frame: Frame): ProtocolMessage {
   const r = new Reader(frame);
 
   const v = r.u8();
-  if (v !== PROTOCOL_VERSION) throw new ProtocolError("UNSUPPORTED_VERSION", `expected protocol version ${PROTOCOL_VERSION}`);
+  if (v !== PROTOCOL_VERSION) {
+    throw new ProtocolError("UNSUPPORTED_VERSION", `expected protocol version ${PROTOCOL_VERSION}`, peekId(frame));
+  }
   const type = typeFromCode(r.u8());
-  if (!type) throw new ProtocolError("INVALID", "unknown message type");
+  if (!type) throw new ProtocolError("INVALID", "unknown message type", peekId(frame));
   const flags = r.u8();
   const id = r.uuid();
   r.refId = id;
@@ -246,6 +298,7 @@ function decode(frame: Frame): ProtocolMessage {
     case "hello_ok":
       obj.userId = r.u32();
       obj.protocol = PROTOCOL_NAMES[r.u8()];
+      obj.logId = r.uuid();
       break;
     case "chat":
       obj.conversationId = r.u32();
@@ -271,6 +324,11 @@ function decode(frame: Frame): ProtocolMessage {
       break;
     case "sync_done":
       obj.seq = r.u32();
+      break;
+    case "ping":
+      break; // header only
+    case "pong":
+      obj.pingId = r.uuid();
       break;
   }
   r.end();

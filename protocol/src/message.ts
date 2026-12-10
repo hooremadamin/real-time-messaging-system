@@ -29,11 +29,19 @@ export const MAX_U32 = 0xffff_ffff;
 export const PROTOCOL_NAMES = ["json", "custom"] as const;
 export type ProtocolName = (typeof PROTOCOL_NAMES)[number];
 
-/** The order matters: the custom protocol sends a type as its position in this list, plus 1. */
-export const MESSAGE_TYPES = ["hello", "hello_ok", "chat", "ack", "error", "delivered", "sync_done"] as const;
+/**
+ * The order matters: the custom protocol sends a type as its position in this list, plus 1:
+ *   1 hello, 2 hello_ok, 3 chat, 4 ack, 5 error, 6 delivered, 7 sync_done, 8 ping, 9 pong.
+ * New types go at the end, so the codes of the existing ones never change.
+ */
+export const MESSAGE_TYPES = ["hello", "hello_ok", "chat", "ack", "error", "delivered", "sync_done", "ping", "pong"] as const;
 export type MessageType = (typeof MESSAGE_TYPES)[number];
 
-/** The order matters: the custom protocol sends a code as its position in this list. New codes go at the end. */
+/**
+ * The order matters: the custom protocol sends a code as its position in this list. New codes go at the end.
+ *   0 MALFORMED, 1 INVALID, 2 UNSUPPORTED_VERSION, 3 UNEXPECTED_TYPE, 4 NOT_IDENTIFIED,
+ *   5 INTERNAL, 6 WRONG_PROTOCOL, 7 UNAUTHORIZED, 8 NOT_MEMBER
+ */
 export const ERROR_CODES = [
   "MALFORMED", //          could not be decoded at all (bad JSON, truncated binary frame)
   "INVALID", //            decoded, but a field is missing or has the wrong type/format
@@ -79,6 +87,13 @@ export interface HelloOkMessage extends Header {
   type: "hello_ok";
   userId: number;
   protocol: ProtocolName;
+  /**
+   * Identifies the server's message log (a UUID). It stays the same as long as
+   * the log does and changes when the log is replaced (new database, in-memory
+   * server restarted). A client that sees a different logId than last time knows
+   * its saved `since` belongs to another log and must sync again from 0.
+   */
+  logId: string;
 }
 
 /**
@@ -138,6 +153,20 @@ export interface SyncDoneMessage extends Header {
   seq: number;
 }
 
+/**
+ * Client → server: "are you still there?" A keepalive, allowed at any time, even
+ * before hello. Header only, no body. The server answers at once with a pong.
+ */
+export interface PingMessage extends Header {
+  type: "ping";
+}
+
+/** Server → client: the answer to the ping whose id is `pingId`. The round trip gives the latency. */
+export interface PongMessage extends Header {
+  type: "pong";
+  pingId: string;
+}
+
 export type ProtocolMessage =
   | HelloMessage
   | HelloOkMessage
@@ -145,10 +174,12 @@ export type ProtocolMessage =
   | AckMessage
   | ErrorMessage
   | DeliveredMessage
-  | SyncDoneMessage;
+  | SyncDoneMessage
+  | PingMessage
+  | PongMessage;
 
 /** Message types only the server may send. */
-export const SERVER_ONLY_TYPES: readonly MessageType[] = ["hello_ok", "ack", "error", "sync_done"];
+export const SERVER_ONLY_TYPES: readonly MessageType[] = ["hello_ok", "ack", "error", "sync_done", "pong"];
 
 /** Thrown when bytes or an object are not a valid protocol message. */
 export class ProtocolError extends Error {
@@ -185,7 +216,7 @@ const header = <T extends MessageType>(type: T) => ({ v: PROTOCOL_VERSION, type,
 /** Builders, so no part of the code writes message objects by hand. */
 export const build = {
   hello: (token: string, since = 0): HelloMessage => ({ ...header("hello"), token, since }),
-  helloOk: (userId: number, protocol: ProtocolName): HelloOkMessage => ({ ...header("hello_ok"), userId, protocol }),
+  helloOk: (userId: number, protocol: ProtocolName, logId: string): HelloOkMessage => ({ ...header("hello_ok"), userId, protocol, logId }),
   /** A chat message as a client sends it. */
   chat: (conversationId: number, text: string, id: string = newMessageId()): ChatMessage => ({
     ...header("chat"),
@@ -218,12 +249,33 @@ export const build = {
     ...(by !== undefined ? { by } : {}),
   }),
   syncDone: (seq: number): SyncDoneMessage => ({ ...header("sync_done"), seq }),
+  ping: (): PingMessage => header("ping"),
+  /** The answer to a ping: `pingId` is the id of that ping. */
+  pong: (pingId: string): PongMessage => ({ ...header("pong"), pingId }),
 };
 
 // ---------------------------------------------------------------------------
 // Validation: both codecs decode into a plain object and then call validate(),
 // so the two protocols accept and reject exactly the same messages.
 // ---------------------------------------------------------------------------
+
+/**
+ * True if the string has no lone UTF-16 surrogate (half of an emoji's pair).
+ * UTF-8 cannot carry one: the custom protocol would turn it into U+FFFD while
+ * JSON keeps it as "\ud800", so the two protocols would deliver different
+ * text. Refusing such strings keeps them carrying exactly the same thing.
+ * (A loop, not String.isWellFormed or a lookbehind regex, which older phones lack.)
+ */
+export function isWellFormed(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0xd800 || c > 0xdfff) continue;
+    const next = s.charCodeAt(i + 1); // NaN past the end
+    if (c <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) i++; // a proper pair
+    else return false;
+  }
+  return true;
+}
 
 /** Checks that `value` is a well-formed message and returns it with only the known fields. */
 export function validate(value: unknown): ProtocolMessage {
@@ -265,6 +317,7 @@ export function validate(value: unknown): ProtocolMessage {
     const s = obj[name];
     if (typeof s !== "string") fail(`"${name}" must be a string`);
     if ((s as string).length > max) fail(`"${name}" is longer than ${max} characters`);
+    if (!isWellFormed(s as string)) fail(`"${name}" contains a lone UTF-16 surrogate, which UTF-8 cannot carry`);
     return s as string;
   };
 
@@ -277,7 +330,7 @@ export function validate(value: unknown): ProtocolMessage {
 
     case "hello_ok":
       if (!(PROTOCOL_NAMES as readonly unknown[]).includes(obj.protocol)) fail('"protocol" must be "json" or "custom"');
-      return { ...head, type: "hello_ok", userId: u32("userId", 1), protocol: obj.protocol as ProtocolName };
+      return { ...head, type: "hello_ok", userId: u32("userId", 1), protocol: obj.protocol as ProtocolName, logId: uuid("logId") };
 
     case "chat": {
       const chat: ChatMessage = {
@@ -313,5 +366,11 @@ export function validate(value: unknown): ProtocolMessage {
 
     case "sync_done":
       return { ...head, type: "sync_done", seq: u32("seq", 0) };
+
+    case "ping":
+      return { ...head, type: "ping" };
+
+    case "pong":
+      return { ...head, type: "pong", pingId: uuid("pingId") };
   }
 }
