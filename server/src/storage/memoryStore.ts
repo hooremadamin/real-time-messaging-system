@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NotMemberError, type MessageStore, type SaveResult, type StoredMessage } from "./types.js";
 
 /**
@@ -14,6 +15,8 @@ export class MemoryStore implements MessageStore {
   private readonly log: StoredMessage[] = []; // log[i].seq === i + 1
   private readonly byClientId = new Map<string, StoredMessage>(); // `${senderId}:${id}`
   private readonly deliveredUpTo = new Map<string, number>(); // `${conversationId}:${userId}`
+  /** New on every start: this log is gone when the server restarts. */
+  private readonly id = randomUUID();
 
   /** Creates a conversation (direct chat or group) and returns its id. */
   createConversation(memberIds: number[]): number {
@@ -40,6 +43,14 @@ export class MemoryStore implements MessageStore {
   /** Highest seq stored so far (0 if none). */
   get lastSeq(): number {
     return this.log.length;
+  }
+
+  async latestSeq(): Promise<number> {
+    return this.lastSeq;
+  }
+
+  async logId(): Promise<string> {
+    return this.id;
   }
 
   deliveredSeq(userId: number, conversationId: number): number {

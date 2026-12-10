@@ -9,6 +9,8 @@
  *   MessageStore.save           -> messageService.sendMessage (clientMessageId = our message id)
  *   MessageStore.missedSince    -> messageService.getMissedMessages(userId, { since, limit })
  *   MessageStore.markDelivered  -> messageService.acknowledgeDelivery + conversationService.getMemberIds
+ *   MessageStore.latestSeq      -> highest message id (prisma.message.aggregate({ _max: { id: true } }), 0 if none)
+ *   MessageStore.logId          -> a UUID saved once in a one-row table when the database is created
  *   Authenticator.verify        -> verifyToken
  */
 
@@ -51,6 +53,21 @@ export interface MessageStore {
    * Throws NotMemberError if the user is not in the conversation.
    */
   markDelivered(userId: number, conversationId: number, seq: number): Promise<number[]>;
+
+  /**
+   * Highest seq stored overall, in any conversation (0 if none). Lets the
+   * offline sync notice a client whose `since` is ahead of the log, which
+   * happens when the server's storage was reset.
+   */
+  latestSeq(): Promise<number>;
+
+  /**
+   * Identifies this message log: a UUID made when the log was created, the same
+   * for as long as the log lives, and new when it is replaced (new database,
+   * in-memory server restarted). Sent in hello_ok so a phone can tell that its
+   * saved `since` belongs to an older log, whatever the new log's seqs are.
+   */
+  logId(): Promise<string>;
 }
 
 export interface Authenticator {

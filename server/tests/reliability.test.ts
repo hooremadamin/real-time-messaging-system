@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import type { RunningServer } from "../src/app.js";
+import { startServer, type RunningServer } from "../src/app.js";
+import { createProtocolHandler } from "../src/messaging/protocolHandler.js";
+import { customCodec } from "../src/protocols/customCodec.js";
+import { jsonCodec } from "../src/protocols/jsonCodec.js";
 import { build } from "../src/protocols/message.js";
-import type { MemoryStore } from "../src/storage/memoryStore.js";
+import { devAuthenticator, devToken } from "../src/storage/devAuthenticator.js";
+import { MemoryStore } from "../src/storage/memoryStore.js";
+import type { Authenticator } from "../src/storage/types.js";
 import { TestClient, newUserId, sleep, startTestServer, waitUntil } from "./helpers.js";
 
 /**
@@ -194,5 +199,157 @@ describe("delivered receipts", () => {
     o.send(build.delivered(conv, 1));
     await o.waitFor((m) => m.includes("NOT_MEMBER"));
     o.socket.close();
+  });
+});
+
+for (const protocol of ["json", "custom"] as const) {
+  const other = protocol === "json" ? "custom" : "json";
+  const codecOf = (name: "json" | "custom") => (name === "json" ? jsonCodec : customCodec);
+
+  describe(`ping / pong keepalive (${protocol} protocol)`, () => {
+    /** The pong answering `pingId`, and whether it came in a binary frame. */
+    const pongFor = async (c: TestClient, pingId: string) => {
+      const frame = await c.waitFor((m) => m.includes('"pong"') && m.includes(pingId));
+      return { pong: JSON.parse(frame), binary: c.receivedBinary[c.received.indexOf(frame)] };
+    };
+
+    it("is answered before hello, in the ping's protocol", async () => {
+      const c = await TestClient.connect(server.port, { protocol });
+      const ping = build.ping();
+      c.send(ping);
+      const { pong, binary } = await pongFor(c, ping.id);
+      assert.equal(pong.pingId, ping.id);
+      assert.equal(binary, protocol === "custom");
+      assert.equal(c.messagesOfType("error").length, 0, "no NOT_IDENTIFIED for a ping");
+      c.socket.close();
+    });
+
+    it("is answered after hello", async () => {
+      const c = await TestClient.login(server.port, newUserId(), { protocol });
+      const ping = build.ping();
+      c.send(ping);
+      const { pong, binary } = await pongFor(c, ping.id);
+      assert.equal(pong.pingId, ping.id);
+      assert.equal(binary, protocol === "custom");
+      c.socket.close();
+    });
+
+    it(`sent in the ${other} protocol after hello, is still answered, in the connection's protocol`, async () => {
+      const c = await TestClient.login(server.port, newUserId(), { protocol });
+      const ping = build.ping();
+      c.send(codecOf(other).encode(ping));
+      const { pong, binary } = await pongFor(c, ping.id);
+      assert.equal(pong.pingId, ping.id);
+      assert.equal(binary, protocol === "custom", "the pong uses the session's protocol");
+      assert.equal(c.messagesOfType("error").length, 0, "a keepalive is never refused with WRONG_PROTOCOL");
+      c.socket.close();
+    });
+  });
+
+  describe(`switching protocol (${protocol} -> ${other})`, () => {
+    it("a chat sent right after the switching hello, without waiting, is accepted", async () => {
+      const [ua, ub] = [newUserId(), newUserId()];
+      const conv = store.createConversation([ua, ub]);
+      const c = await TestClient.login(server.port, ua, { protocol });
+      const target = codecOf(other);
+      const chat = build.chat(conv, "right after the switch");
+      // Both frames go out back to back: the chat reaches the server before its hello is handled.
+      c.send(target.encode(build.hello(devToken(ua), c.lastSeq())));
+      c.send(target.encode(chat));
+      await c.waitFor((m) => m.includes('"ack"') && m.includes(chat.id));
+      assert.equal(c.messagesOfType("error").length, 0, "no WRONG_PROTOCOL");
+      c.socket.close();
+    });
+  });
+}
+
+describe("a connection that closes while its login is being checked", () => {
+  it("is not left registered under the user", async () => {
+    // Resolves once verify has returned, so the test waits on that event, not on a guess.
+    let verifyDone!: () => void;
+    const verified = new Promise<void>((resolve) => (verifyDone = resolve));
+    const slowAuth: Authenticator = {
+      verify: async (token) => {
+        await sleep(100);
+        try {
+          return await devAuthenticator.verify(token);
+        } finally {
+          verifyDone();
+        }
+      },
+    };
+    const slow = await startServer({ port: 0 }, createProtocolHandler({ store: new MemoryStore(), auth: slowAuth }));
+    try {
+      const userId = newUserId();
+      const c = await TestClient.connect(slow.port);
+      c.send(build.hello(devToken(userId), 0));
+      await sleep(20);
+      c.socket.close(); // gone before verify finishes
+      await waitUntil(() => slow.manager.activeCount === 0);
+      await verified;
+      await sleep(10); // let onHello run the code after its await of verify
+      assert.equal(slow.manager.isUserOnline(String(userId)), false, "the closed connection is not bound to the user");
+      assert.equal(slow.manager.sendToUser(String(userId), "x"), 0, "nothing is sent to it");
+      assert.equal(slow.manager.activeCount, 0);
+    } finally {
+      await slow.stop();
+    }
+  });
+});
+
+describe("sync_done after a server reset (client's since ahead of the store)", () => {
+  let fresh: RunningServer;
+  let freshStore: MemoryStore;
+  before(async () => {
+    ({ server: fresh, store: freshStore } = await startTestServer());
+  });
+  after(async () => {
+    await fresh.stop();
+  });
+  const syncDone = (c: TestClient) => c.messagesOfType("sync_done")[0];
+
+  it("hello_ok carries the store's logId: the same on every connection to one log, different for a new log", async () => {
+    const logIdOf = (c: TestClient) => c.messagesOfType("hello_ok")[0].logId as string;
+    const a = await TestClient.login(fresh.port, newUserId());
+    const b = await TestClient.login(fresh.port, newUserId(), { protocol: "custom" });
+    assert.equal(logIdOf(a), await freshStore.logId());
+    assert.equal(logIdOf(b), logIdOf(a), "same log, same id, in either protocol");
+    const other = await startTestServer();
+    try {
+      const c = await TestClient.login(other.server.port, newUserId());
+      assert.notEqual(logIdOf(c), logIdOf(a), "a new log (server restarted, new database) has a new id");
+      c.socket.close();
+    } finally {
+      await other.server.stop();
+    }
+    [a, b].forEach((x) => x.socket.close());
+  });
+
+  it("with no messages at all, since = 50 gets sync_done.seq = 0", async () => {
+    const c = await TestClient.login(fresh.port, newUserId(), { since: 50 });
+    assert.equal(syncDone(c).seq, 0);
+    c.socket.close();
+  });
+
+  it("with 3 messages, since = 50 gets sync_done.seq <= 3 and no chats; since = 0 gets all three then sync_done = 3", async () => {
+    const [ua, ub] = [newUserId(), newUserId()];
+    const conv = freshStore.createConversation([ua, ub]);
+    const a = await TestClient.login(fresh.port, ua);
+    await sendNumbered(a, conv, 1, 3);
+    assert.equal(freshStore.lastSeq, 3);
+
+    const ahead = await TestClient.login(fresh.port, ub, { since: 50 });
+    assert.equal(ahead.chats().length, 0);
+    assert.ok(syncDone(ahead).seq <= 3, "sync_done.seq is below the client's since: the log was reset");
+
+    const again = await TestClient.login(fresh.port, ub, { since: 0 });
+    assert.deepEqual(texts(again), numbers(1, 3));
+    assert.equal(syncDone(again).seq, 3);
+    const order = again.received.map((m) => JSON.parse(m).type).filter((t) => t === "chat" || t === "sync_done");
+    assert.deepEqual(order, ["chat", "chat", "chat", "sync_done"]);
+
+    const upToDate = await TestClient.login(fresh.port, ub, { since: 3 });
+    assert.equal(syncDone(upToDate).seq, 3, "an up-to-date client is not told to reset");
+    [a, ahead, again, upToDate].forEach((x) => x.socket.close());
   });
 });

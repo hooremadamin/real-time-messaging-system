@@ -14,9 +14,29 @@ import { attachSocketServer } from "./socketServer.js";
 import { devAuthenticator } from "./storage/devAuthenticator.js";
 import { MemoryStore } from "./storage/memoryStore.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+/**
+ * The server package folder (the one with package.json). Found by walking up
+ * from this file, so it is right both when run from src/ with tsx and when run
+ * compiled from dist/server/src/ with node.
+ */
+export function findServerRoot(start = path.dirname(fileURLToPath(import.meta.url))): string {
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    const manifest = path.join(dir, "package.json");
+    if (fs.existsSync(manifest)) {
+      try {
+        if (JSON.parse(fs.readFileSync(manifest, "utf8")).name === "messaging-server") return dir;
+      } catch {
+        // not readable as JSON: keep looking higher up
+      }
+    }
+    if (path.dirname(dir) === dir) throw new Error(`messaging-server package.json not found above ${start}`);
+  }
+}
+
+const serverRoot = findServerRoot();
 // Built React app (Person 3). If present the server also serves it, so phones only need one URL.
-const clientDist = path.resolve(here, "../../client/dist");
+const clientDist = path.resolve(serverRoot, "../client/dist");
+const dashboardFile = path.join(serverRoot, "public", "dashboard.html");
 
 export interface RunningServer {
   port: number;
@@ -37,7 +57,7 @@ export async function startServer(
   const metrics = new Metrics();
   const manager = new ConnectionManager(metrics);
 
-  registerMonitoringRoutes(app, manager, metrics);
+  registerMonitoringRoutes(app, manager, metrics, dashboardFile);
 
   if (fs.existsSync(clientDist)) {
     app.use(express.static(clientDist));

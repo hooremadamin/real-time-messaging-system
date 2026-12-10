@@ -1,11 +1,6 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Express } from "express";
 import type { ConnectionManager } from "../connections/connectionManager.js";
 import type { Metrics } from "./metrics.js";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const dashboardFile = path.resolve(here, "../../public/dashboard.html");
 
 /**
  * Monitoring API consumed by the live dashboard (and by anyone with curl):
@@ -14,7 +9,13 @@ const dashboardFile = path.resolve(here, "../../public/dashboard.html");
  *   GET /api/metrics/stream    Server-Sent Events, one snapshot per second (no page reload needed)
  *   GET /health                liveness check
  */
-export function registerMonitoringRoutes(app: Express, manager: ConnectionManager, metrics: Metrics): void {
+export function registerMonitoringRoutes(
+  app: Express,
+  manager: ConnectionManager,
+  metrics: Metrics,
+  /** Absolute path of public/dashboard.html (app.ts finds it, so it works from src/ and from dist/). */
+  dashboardFile: string,
+): void {
   const build = () => ({
     ...metrics.snapshot(manager.activeCount),
     connections: manager.list().map((c) => ({
