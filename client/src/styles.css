@@ -1,0 +1,1031 @@
+/* =============================================================================
+   One visual direction: night ink + mint.
+   - Navy background with two soft glows, so the glass has something to blur.
+   - Real glass for the frame (list, headers, sheets): low tint, strong blur,
+     a light sheen and a 1 px lit edge.
+   - Messages are read on light frosted "paper", like on a page.
+   - Meaning is never carried by colour alone: every state has an icon and words.
+
+   Contrast (WCAG 2.x formula, needs 4.5:1 for main text), worked out for the
+   worst background the blur can average: a glow at full strength (30%) right
+   under the glass, then the smoky tint (42%) and the top sheen (8% white):
+   - --text   #eef2f8 on glass: 9.0:1 (mint glow, worst) to 13.5:1 (plain navy).
+   - --text-muted #a9b4c7 on glass: 4.8:1 (mint glow, worst).
+   - --ink    #142033 on frosted white paper (90%): 10.7:1 or more (navy under
+     it, indigo + violet washes stacked: worst). --ink-muted #46526a: 5.1:1.
+   - --danger-ink #9e1f2b ("Not sent" on paper): 5.1:1 on the worst wash.
+   - white on my bubbles (#1f7a62 top to #1b6a56 bottom): 5.2:1 to 6.5:1.
+   - ink on other bubbles (white 86-95%): 15.8:1; --ink-muted 7.1:1 or more.
+   - sheets (80% tint) over a dimmed chat: --text 9.4:1, --text-muted 5.1:1.
+   - --accent-ink #062a1c on --accent #4fe0a8: 9.3:1 (10.4:1 under its sheen).
+   - white on --danger #c22f3b (buttons): 5.6:1.
+   - The message box stays frosted white (88%) with ink text: a see-through
+     box with light text would drop its placeholder to 3.6:1.
+   ========================================================================== */
+
+:root {
+  --bg: #0b1220;
+  /* Four soft glows (an "aurora") give the glass colour to bend and blur. */
+  --bg-glow-1: rgba(79, 224, 168, 0.3); /* mint, top left */
+  --bg-glow-2: rgba(110, 124, 255, 0.3); /* indigo, bottom right */
+  --bg-glow-3: rgba(179, 107, 255, 0.22); /* violet, top right */
+  --bg-glow-4: rgba(56, 189, 248, 0.2); /* sky, bottom left */
+
+  /* Smoky glass: a light dark tint keeps light text readable over the brightest glow. */
+  --glass: rgba(12, 20, 36, 0.42);
+  /* Sheets sit over a chat: more tint, still see-through. */
+  --glass-strong: rgba(16, 25, 42, 0.8);
+  --glass-edge: rgba(255, 255, 255, 0.18);
+  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 45%);
+  --glass-light: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --glass-shadow: 0 18px 44px rgba(0, 0, 0, 0.38);
+  --blur: blur(26px) saturate(170%);
+
+  /* Frosted paper for reading: light enough for ink, the colours still glow through. */
+  --paper: rgba(255, 255, 255, 0.9);
+  --paper-line: rgba(20, 32, 51, 0.08);
+
+  --text: #eef2f8;
+  --text-muted: #a9b4c7;
+  --ink: #142033;
+  --ink-muted: #46526a;
+
+  --accent: #4fe0a8;
+  --accent-ink: #062a1c;
+  --own: #1b6a56;
+  --other: #ffffff;
+  --danger: #c22f3b;
+  /* Red for words on the washed paper ("Not sent"): 5.1:1 on the worst wash. */
+  --danger-ink: #9e1f2b;
+  --warn-bg: #fff3d6;
+  --warn-ink: #5b3c00;
+
+  --radius: 16px;
+  --radius-sm: 10px;
+  --gap: 12px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --focus: 0 0 0 3px rgba(79, 224, 168, 0.55);
+
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", Tahoma, sans-serif;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font: 16px/1.45 var(--font);
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+/* The aurora behind everything. It drifts very slowly (still under reduced motion). */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -12%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42vmax 36vmax at 22% 18%, var(--bg-glow-1), transparent 62%),
+    radial-gradient(46vmax 40vmax at 84% 86%, var(--bg-glow-2), transparent 62%),
+    radial-gradient(34vmax 30vmax at 80% 18%, var(--bg-glow-3), transparent 62%),
+    radial-gradient(36vmax 30vmax at 16% 84%, var(--bg-glow-4), transparent 62%);
+  animation: aurora 38s ease-in-out infinite alternate;
+}
+@keyframes aurora {
+  to {
+    transform: translate3d(3%, -2%, 0) scale(1.06) rotate(2deg);
+  }
+}
+
+:lang(ar) body,
+[lang="ar"] {
+  font-family: "Segoe UI", "Noto Sans Arabic", Tahoma, var(--font);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- glass */
+
+.glass {
+  background: var(--glass-sheen), var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-light), var(--glass-shadow);
+}
+
+/* No scrollbars on glass panels; wheel, touch and keys still scroll. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.btn:active {
+  transform: scale(0.98);
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 60%), var(--accent);
+  color: var(--accent-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 6px 18px rgba(79, 224, 168, 0.28);
+}
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--glass-edge);
+  color: var(--text);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+.btn-ghost-ink {
+  background: rgba(20, 32, 51, 0.06);
+  border-color: var(--paper-line);
+  color: var(--ink);
+}
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+}
+.btn-small {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  flex: none;
+}
+.icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+[dir="rtl"] .flip-rtl {
+  transform: scaleX(-1);
+}
+
+/* ---------------------------------------------------------------- app layout */
+
+.app {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) 1fr;
+  gap: var(--gap);
+  height: 100dvh;
+  padding: var(--gap);
+  padding-top: max(var(--gap), env(safe-area-inset-top));
+  padding-bottom: max(var(--gap), env(safe-area-inset-bottom));
+}
+
+.pane {
+  border-radius: var(--radius);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Phone: one panel at a time. */
+@media (max-width: 860px) {
+  .app {
+    grid-template-columns: 1fr;
+    padding: 0;
+    gap: 0;
+  }
+  .pane {
+    border-radius: 0;
+    border: 0;
+  }
+  .app[data-chat-open="true"] .list-pane,
+  .app[data-chat-open="false"] .chat-pane {
+    display: none;
+  }
+}
+@media (min-width: 861px) {
+  .back-btn {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- headers */
+
+.pane-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 64px;
+  padding: 10px 12px;
+  padding-top: max(10px, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--glass-edge);
+}
+.pane-header h1,
+.pane-header h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+}
+.header-titles {
+  flex: 1;
+  min-width: 0;
+}
+.header-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Connection chip: always visible, icon + word. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--glass-edge);
+  background: rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+.chip .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.chip[data-status="online"] .dot {
+  background: var(--accent);
+}
+.chip[data-status="connecting"] .dot {
+  background: #ffd166;
+}
+.chip[data-status="offline"] .dot {
+  background: #ff7a85;
+}
+
+.banner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 10px 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 14px;
+}
+.banner .icon {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+
+/* ---------------------------------------------------------------- chat list */
+
+.list-actions {
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+}
+.list-actions .btn-primary {
+  flex: 1;
+}
+
+.chat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 12px;
+  overflow-y: auto;
+  flex: 1;
+}
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 14px;
+  color: inherit;
+  text-decoration: none;
+}
+.chat-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.chat-row[aria-current="page"] {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0)), rgba(79, 224, 168, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(79, 224, 168, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.chat-row-main {
+  flex: 1;
+  min-width: 0;
+}
+.chat-row-top,
+.chat-row-bottom {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.chat-row-name {
+  flex: 1;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-row-time {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex: none;
+}
+.chat-row-preview {
+  flex: 1;
+  font-size: 14px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-row[data-unread="true"] .chat-row-preview {
+  color: var(--text);
+  font-weight: 600;
+}
+.badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.avatar {
+  --h: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-weight: 700;
+  font-size: 16px;
+  color: #08111f;
+  background: hsl(calc(150 + var(--h) * 45) 70% 72%);
+}
+.avatar.small {
+  width: 36px;
+  height: 36px;
+  font-size: 13px;
+}
+.avatar .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.empty {
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+  max-width: 320px;
+}
+.empty h2,
+.empty h3 {
+  color: var(--text);
+  margin: 12px 0 6px;
+  font-size: 18px;
+}
+.empty .art {
+  width: 64px;
+  height: 64px;
+  opacity: 0.85;
+}
+
+/* ---------------------------------------------------------------- chat */
+
+.chat-pane {
+  background: transparent;
+  position: relative;
+  box-shadow: var(--glass-shadow);
+}
+.chat-header {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+@media (max-width: 860px) {
+  .chat-header {
+    border-radius: 0;
+  }
+}
+
+.thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Frosted paper with the aurora showing through as faint washes. */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 120px),
+    radial-gradient(70% 55% at 0% 0%, rgba(79, 224, 168, 0.28), transparent 70%),
+    radial-gradient(70% 60% at 100% 100%, rgba(110, 124, 255, 0.14), transparent 70%),
+    radial-gradient(50% 45% at 100% 0%, rgba(179, 107, 255, 0.1), transparent 70%),
+    var(--paper);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  color: var(--ink);
+  padding: 12px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overscroll-behavior: contain;
+}
+.thread-top {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 10px;
+}
+.day {
+  align-self: center;
+  margin: 12px 0 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 1px 4px rgba(20, 32, 51, 0.08);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  max-width: min(78%, 560px);
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.msg[data-first="true"] {
+  margin-top: 10px;
+}
+.msg.mine {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.msg-sender {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin: 0 10px 2px;
+}
+.bubble {
+  padding: 8px 12px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgba(20, 32, 51, 0.1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: pop-in 220ms ease-out;
+}
+.msg.mine .bubble {
+  background: linear-gradient(180deg, #1f7a62, var(--own));
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 3px 12px rgba(27, 106, 86, 0.28);
+}
+.msg[data-state="failed"] .bubble {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+.msg[data-state="sending"] .bubble {
+  opacity: 0.78;
+}
+.msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 3px 8px 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.msg-meta .icon {
+  width: 16px;
+  height: 16px;
+}
+.msg-meta[data-state="delivered"] .icon {
+  color: var(--own);
+}
+.msg-meta[data-state="failed"] {
+  color: var(--danger-ink);
+  font-weight: 700;
+}
+.msg-actions {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.jump {
+  position: absolute;
+  inset-inline-end: 16px;
+  bottom: 88px;
+  box-shadow: var(--shadow);
+}
+
+/* ---------------------------------------------------------------- composer */
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--glass-edge);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+@media (max-width: 860px) {
+  .composer {
+    border-radius: 0;
+  }
+}
+.composer textarea {
+  flex: 1;
+  resize: none;
+  min-height: 44px;
+  max-height: 160px;
+  padding: 10px 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 2px rgba(20, 32, 51, 0.08);
+  color: var(--ink);
+  line-height: 1.4;
+}
+.composer textarea::placeholder {
+  color: var(--ink-muted);
+}
+.composer .send {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.composer-note {
+  padding: 0 16px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.composer-note[data-error="true"] {
+  color: #ffb3ba;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- sheets */
+
+dialog.sheet {
+  width: min(520px, 100vw);
+  max-height: min(88dvh, 760px);
+  padding: 0;
+  border: 1px solid var(--glass-edge);
+  border-radius: 20px;
+  background: var(--glass-sheen), var(--glass-strong);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  color: var(--text);
+  box-shadow: var(--glass-light), var(--shadow);
+  overflow: hidden;
+}
+dialog.sheet[open] {
+  display: flex;
+  flex-direction: column;
+  animation: sheet-in 220ms ease-out;
+}
+dialog.sheet::backdrop {
+  background: rgba(3, 7, 15, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+@media (max-width: 860px) {
+  dialog.sheet {
+    margin: auto 0 0;
+    width: 100vw;
+    max-width: 100vw;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.sheet-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 12px 10px 18px;
+}
+[dir="rtl"] .sheet-header {
+  padding: 14px 18px 10px 12px;
+}
+.sheet-header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 19px;
+}
+.sheet-body {
+  padding: 0 18px 18px;
+  overflow-y: auto;
+}
+
+.section {
+  margin-top: 18px;
+}
+.section h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+:lang(ar) .section h3 {
+  letter-spacing: 0;
+}
+.note {
+  font-size: 14px;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+/* ---------------------------------------------------------------- tabs */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--glass-edge);
+}
+.tab {
+  flex: 1;
+  min-height: 38px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 14px;
+}
+.tab[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ---------------------------------------------------------------- forms */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 14px;
+}
+.field label {
+  font-weight: 600;
+  font-size: 14px;
+}
+.field .hint {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-edge);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.input::placeholder {
+  color: var(--text-muted);
+}
+.input[aria-invalid="true"] {
+  border-color: #ff7a85;
+  box-shadow: 0 0 0 1px #ff7a85;
+}
+.input-wrap {
+  position: relative;
+  display: flex;
+}
+.input-wrap .input {
+  padding-inline-end: 52px;
+}
+.input-wrap .icon-btn {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 1px;
+}
+.alert {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(194, 47, 59, 0.18);
+  border: 1px solid rgba(255, 122, 133, 0.5);
+  color: #ffe3e6;
+  font-size: 14px;
+}
+.alert.info {
+  background: rgba(79, 224, 168, 0.12);
+  border-color: rgba(79, 224, 168, 0.4);
+  color: var(--text);
+}
+
+/* Picker lists (people, groups, members) */
+.pick-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  text-align: start;
+}
+button.pick-row:hover,
+label.pick-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.pick-row .who {
+  flex: 1;
+  min-width: 0;
+}
+.pick-row .who b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pick-row .who span {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.pick-row input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+}
+.role {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.radio-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-edge);
+  margin-top: 8px;
+  cursor: pointer;
+}
+.radio-row:has(input:checked) {
+  border-color: var(--accent);
+  background: rgba(79, 224, 168, 0.1);
+}
+.radio-row input {
+  margin-top: 3px;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+details.explain {
+  margin-top: 18px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+details.explain summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+details.explain ul {
+  margin: 10px 0 0;
+  padding-inline-start: 18px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+details.explain li + li {
+  margin-top: 6px;
+}
+
+/* ---------------------------------------------------------------- login */
+
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+}
+.login-card {
+  width: min(420px, 100%);
+  border-radius: 24px;
+  padding: 24px;
+  position: relative;
+}
+.login-card .brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.login-card .brand .logo {
+  flex: none;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--glass-edge), 0 8px 24px rgba(79, 224, 168, 0.18);
+}
+/* The heartbeat line draws itself once, like a pulse on a monitor (off under reduced motion). */
+.logo.beat .logo-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: pulse-draw 900ms 200ms ease-out forwards;
+}
+@keyframes pulse-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo.beat .logo-line {
+    stroke-dashoffset: 0;
+  }
+}
+.login-card h1 {
+  letter-spacing: -0.02em;
+}
+.login-card h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.login-card .tagline {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.login-card form .btn-primary {
+  width: 100%;
+  margin-top: 18px;
+}
+.lang-switch {
+  position: absolute;
+  top: 14px;
+  inset-inline-end: 14px;
+}
+
+/* ---------------------------------------------------------------- preferences */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Windows "Transparency effects" off, or the user asks for less transparency: solid panels. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  dialog.sheet {
+    background: #142036;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .thread {
+    background: #f3f6fb;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .btn-ghost,
+  .composer textarea,
+  dialog.sheet::backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .composer textarea {
+    background: #fff;
+  }
+}
+
+.icon.inline {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+}
+fieldset.section legend {
+  padding: 0;
+}
+fieldset.section legend h3 {
+  margin-bottom: 0;
+}
+
+/* Wide screens show both panes: the offline notice appears once, in the open chat. */
+@media (min-width: 861px) {
+  .app[data-chat-open="true"] .list-pane .banner {
+    display: none;
+  }
+}
