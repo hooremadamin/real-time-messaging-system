@@ -55,6 +55,24 @@ real-time-messaging-system/
 
 ## Getting Started
 
+### Quickest way (Windows): double-click `start-pulse.bat`
+
+It sets up everything that is missing on this computer and starts the server:
+
+1. Installs Node.js and Docker Desktop if needed (with `winget`). After installing Docker
+   Desktop, open it once, finish its setup, then double-click `start-pulse.bat` again.
+2. Starts Docker Desktop and the PostgreSQL database.
+3. Creates `backend/.env` with a random login secret.
+4. Installs the packages, creates the database tables and the demo users, and builds the app.
+5. Asks whether to let phones on the Wi-Fi connect (a Windows Firewall rule for port 3000,
+   private networks only).
+6. Starts the server and opens the app in the browser. Keep its window open; Ctrl+C stops it.
+
+The first run takes a few minutes; later runs skip what is already done and start in seconds.
+The steps are in [`scripts/start-pulse.ps1`](scripts/start-pulse.ps1).
+
+### Manual setup
+
 ### Prerequisites
 
 - Node.js, npm and Git
