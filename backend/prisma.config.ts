@@ -1,0 +1,14 @@
+// Prisma CLI configuration (Prisma 7+). Loads .env so `prisma migrate` sees DATABASE_URL.
+import "dotenv/config";
+import { defineConfig, env } from "prisma/config";
+
+export default defineConfig({
+  schema: "prisma/schema.prisma",
+  migrations: {
+    path: "prisma/migrations",
+    seed: "tsx scripts/seed.ts",
+  },
+  datasource: {
+    url: env("DATABASE_URL"),
+  },
+});
