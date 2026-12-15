@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import type { ConnectionManager } from "../connections/connectionManager.js";
+import type { DeliveryStats } from "./deliveryStats.js";
 import type { Metrics } from "./metrics.js";
 
 /**
@@ -15,12 +16,16 @@ export function registerMonitoringRoutes(
   metrics: Metrics,
   /** Absolute path of public/dashboard.html (app.ts finds it, so it works from src/ and from dist/). */
   dashboardFile: string,
+  /** Optional delivery counters from the protocol handler (null on the dashboard when absent). */
+  delivery?: DeliveryStats,
 ): void {
   const build = () => ({
     ...metrics.snapshot(manager.activeCount),
+    delivery: delivery?.snapshot() ?? null,
     connections: manager.list().map((c) => ({
       id: c.id.slice(0, 8),
       userId: c.userId ?? null,
+      userName: c.userName ?? null,
       address: c.remoteAddress,
       rttMs: c.rttMs,
       connectedSeconds: Math.floor((Date.now() - c.connectedAt) / 1000),

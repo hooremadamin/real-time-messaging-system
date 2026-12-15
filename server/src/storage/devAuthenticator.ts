@@ -14,6 +14,7 @@ export const devAuthenticator: Authenticator = {
     if (!Number.isSafeInteger(userId) || userId > 0xffff_ffff) throw new UnauthorizedError('dev tokens look like "dev-3"');
     return userId;
   },
+  nameOf: (userId) => `dev user ${userId}`,
 };
 
 /** The dev token for a user id. */

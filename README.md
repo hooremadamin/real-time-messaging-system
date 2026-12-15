@@ -1,5 +1,8 @@
-# Real-Time Client-Server Messaging System
+<p align="center"><img src="docs/brand/pulse-logo-dark.svg" alt="Pulse — You just got a Pulse!" width="320"></p>
 
+# Pulse — real-time client-server messaging
+
+**You just got a Pulse!** Pulse is a chat app for phones on the same Wi-Fi, talking to one laptop server.
 A university project for **CSEN 503 – Introduction to Communication Networks**.
 
 ## Overview
@@ -54,42 +57,52 @@ real-time-messaging-system/
 
 ### Prerequisites
 
-- Node.js
-- npm
-- Git
+- Node.js, npm and Git
+- Docker Desktop (runs the PostgreSQL database)
 
-### 1. Clone the repository
+### Run the whole app (laptop + phones on the same Wi-Fi)
 
 ```bash
 git clone https://github.com/hooremadamin/real-time-messaging-system.git
 cd real-time-messaging-system
-```
 
-### 2. Install backend dependencies
+# 1. Database
+docker compose up -d
 
-```bash
-cd server
+# 2. Backend settings and tables (first time only)
+cd backend
+cp .env.example .env          # then put a long random value in JWT_SECRET
 npm install
+npx prisma generate
+npx prisma migrate deploy
+npx tsx scripts/seed.ts       # optional: demo users and a demo group
+cd ..
+
+# 3. Build the phone app
+cd client && npm install && npm run build && cd ..
+
+# 4. Start the server
+cd server && npm install && npm run dev
 ```
 
-### 3. Start the development server
+The server prints the addresses to open:
 
-On Windows PowerShell:
+- **Laptop:** `http://localhost:3000` (live dashboard at `/dashboard`)
+- **Phones:** `http://<laptop-ip>:3000`, the "Phones" line it prints
 
-```powershell
-npm.cmd run dev
-```
+To work on the app with instant reload, also run `npm run dev` in `client/` and
+open `http://localhost:5173`. It forwards `/api` and `/ws` to the server.
 
-On other terminals:
+To run the server without a database (messages kept in memory, dev logins
+`dev-1` to `dev-4`), set `STORAGE=memory` before `npm run dev`.
+
+### Tests
 
 ```bash
-npm run dev
+cd server && npm test          # protocol, reliability and server tests
+cd server && npm run smoke:db  # end to end against the real database (server must be running)
+cd client && npm test          # app logic
 ```
-
-The server runs on port `3000`.
-
-- HTTP: `http://localhost:3000`
-- WebSocket: `ws://localhost:3000`
 
 ## Backend Endpoints
 

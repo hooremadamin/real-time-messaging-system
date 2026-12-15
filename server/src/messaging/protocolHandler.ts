@@ -14,6 +14,7 @@ import {
   type ProtocolMessage,
 } from "../protocols/message.js";
 import { NotMemberError, UnauthorizedError, type Authenticator, type MessageStore } from "../storage/types.js";
+import type { DeliveryStats } from "../monitoring/deliveryStats.js";
 import type { MessageHandler } from "./handler.js";
 
 /**
@@ -70,6 +71,8 @@ export const codecForFrame = (payload: Payload): Codec => (typeof payload === "s
 export interface ProtocolHandlerOptions {
   store: MessageStore;
   auth: Authenticator;
+  /** Optional dashboard counters: messages stored, duplicates ignored, waiting for delivery. */
+  stats?: DeliveryStats;
   /** How many missed messages to read from the store at a time during a sync. */
   syncBatchSize?: number;
 }
@@ -80,7 +83,7 @@ interface Session {
   userId?: number;
 }
 
-export function createProtocolHandler({ store, auth, syncBatchSize = 500 }: ProtocolHandlerOptions): MessageHandler {
+export function createProtocolHandler({ store, auth, stats, syncBatchSize = 500 }: ProtocolHandlerOptions): MessageHandler {
   const sessions = new WeakMap<Client, Session>(); // a WeakMap, so a session disappears with its connection
 
   /** Runs tasks one at a time, in the order they were queued. */
@@ -114,7 +117,7 @@ export function createProtocolHandler({ store, auth, syncBatchSize = 500 }: Prot
     // it now would leave a dead device registered under the user, so stop here.
     if (client.socket.readyState !== WebSocket.OPEN) return;
     sessions.set(client, { codec, userId });
-    manager.bindUser(client, String(userId));
+    manager.bindUser(client, String(userId), auth.nameOf?.(userId));
     sendTo(manager, client, build.helloOk(userId, codec.name, logId));
 
     // Offline sync: everything stored after the client's `since`, oldest first.
@@ -146,12 +149,17 @@ export function createProtocolHandler({ store, auth, syncBatchSize = 500 }: Prot
       text: chat.text,
     });
     // A retry of a stored message is only acked again, never forwarded twice.
-    if (!duplicate) sendToUsers(manager, memberIds, build.storedChat(message), client);
+    if (duplicate) stats?.recordDuplicate();
+    else {
+      stats?.recordStored(message.conversationId, message.seq, memberIds.filter((id) => id !== userId));
+      sendToUsers(manager, memberIds, build.storedChat(message), client);
+    }
     sendTo(manager, client, build.ack(chat.id, message.seq));
   }
 
   async function onDelivered(manager: ConnectionManager, userId: number, receipt: DeliveredMessage) {
     const memberIds = await store.markDelivered(userId, receipt.conversationId, receipt.seq);
+    stats?.recordDelivered(receipt.conversationId, receipt.seq, userId);
     const others = memberIds.filter((id) => id !== userId);
     sendToUsers(manager, others, build.delivered(receipt.conversationId, receipt.seq, userId));
   }

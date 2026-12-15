@@ -10,7 +10,8 @@
     "test": "tsx --test tests/*.test.ts",
     "bench": "tsx scripts/latency-bench.ts",
     "bench:codec": "tsx scripts/codec-bench.ts",
-    "bench:all": "tsx scripts/bench-all.ts"
+    "bench:all": "tsx scripts/bench-all.ts",
+    "smoke:db": "tsx scripts/db-smoke.ts"
   },
   "keywords": [],
   "author": "",

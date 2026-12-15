@@ -3,11 +3,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import express from "express";
+import express, { type RequestHandler } from "express";
 import { ConnectionManager } from "./connections/connectionManager.js";
 import { defaultConfig, type ServerConfig } from "./config.js";
 import type { MessageHandler } from "./messaging/handler.js";
 import { createProtocolHandler } from "./messaging/protocolHandler.js";
+import type { DeliveryStats } from "./monitoring/deliveryStats.js";
 import { Metrics } from "./monitoring/metrics.js";
 import { registerMonitoringRoutes } from "./monitoring/routes.js";
 import { attachSocketServer } from "./socketServer.js";
@@ -50,6 +51,10 @@ export async function startServer(
   config: Partial<ServerConfig> = {},
   // Default: in-memory storage and dev login, until Person 4's database and JWT login are connected.
   handler: MessageHandler = createProtocolHandler({ store: new MemoryStore(), auth: devAuthenticator }),
+  /** Person 4's HTTP API (login, users, chats, groups, history), mounted before the app's pages. */
+  api?: RequestHandler,
+  /** The same DeliveryStats given to the handler, shown on the dashboard. */
+  delivery?: DeliveryStats,
 ): Promise<RunningServer> {
   const cfg = { ...defaultConfig, ...config };
   const app = express();
@@ -57,13 +62,14 @@ export async function startServer(
   const metrics = new Metrics();
   const manager = new ConnectionManager(metrics);
 
-  registerMonitoringRoutes(app, manager, metrics, dashboardFile);
+  registerMonitoringRoutes(app, manager, metrics, dashboardFile, delivery);
+  if (api) app.use(api);
 
   if (fs.existsSync(clientDist)) {
     app.use(express.static(clientDist));
     app.get("/{*splat}", (_req, res) => res.sendFile(path.join(clientDist, "index.html")));
   } else {
-    app.get("/", (_req, res) => res.send("Messaging server is running. Dashboard: /dashboard"));
+    app.get("/", (_req, res) => res.send("Pulse server is running. Dashboard: /dashboard"));
   }
 
   const wss = attachSocketServer(httpServer, manager, metrics, handler, cfg.maxPayloadBytes);

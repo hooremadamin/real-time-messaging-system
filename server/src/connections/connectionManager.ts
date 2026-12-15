@@ -10,6 +10,8 @@ export interface Client {
   connectedAt: number;
   /** Set once the client identifies itself (stub: "hello" message, final: JWT from Person 4). */
   userId?: string;
+  /** Shown on the dashboard; set at login when the authenticator knows the name. */
+  userName?: string;
   isAlive: boolean;
   lastPingAt: number;
   rttMs: number | null;
@@ -67,7 +69,8 @@ export class ConnectionManager {
   }
 
   /** Associate a connection with a user so messages can be routed to that user's devices. */
-  bindUser(client: Client, userId: string): void {
+  bindUser(client: Client, userId: string, userName?: string): void {
+    client.userName = userName;
     if (client.userId) this.byUser.get(client.userId)?.delete(client.id);
     client.userId = userId;
     if (!this.byUser.has(userId)) this.byUser.set(userId, new Set());

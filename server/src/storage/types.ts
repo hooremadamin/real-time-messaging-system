@@ -73,6 +73,8 @@ export interface MessageStore {
 export interface Authenticator {
   /** Returns the user id the login token belongs to. Throws UnauthorizedError if the token is not valid. */
   verify(token: string): Promise<number>;
+  /** Optional: the user's name, for the server dashboard (e.g. read from the token at verify). */
+  nameOf?(userId: number): string | undefined;
 }
 
 export class NotMemberError extends Error {

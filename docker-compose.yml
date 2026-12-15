@@ -1,0 +1,26 @@
+# The database for the chat app (Person 4's PostgreSQL schema).
+#   docker compose up -d        start it (data is kept in the "chat-db" volume)
+#   docker compose down         stop it (data stays)
+#   docker compose down -v      stop it and DELETE all users and messages
+# The login matches backend/.env.example, so a copied .env works as is.
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: chat-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: chat_app
+    ports:
+      - "5432:5432"
+    volumes:
+      - chat-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d chat_app"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  chat-db:
