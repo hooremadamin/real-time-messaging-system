@@ -1,0 +1,224 @@
+<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Pulse - Design Document</title><style>
+@page { size: A4; margin: 14mm 15mm; }
+body { font-family: Calibri, 'Segoe UI', Arial, sans-serif; font-size: 11pt; line-height: 1.22; color: #142033; }
+h1 { font-size: 17pt; margin: 0 0 2pt; color: #1b6a56; }
+h2 { font-size: 12.5pt; margin: 8pt 0 3pt; color: #1b6a56; border-bottom: 1px solid #cfe9df; padding-bottom: 1pt; }
+h3 { font-size: 11pt; margin: 6pt 0 2pt; }
+p { margin: 2pt 0 3pt; }
+ul { margin: 1pt 0 3pt; padding-left: 15pt; }
+li { margin: 0.5pt 0; }
+table { border-collapse: collapse; margin: 3pt 0 4pt; font-size: 10pt; width: 100%; }
+th, td { border: 1px solid #c9d2de; padding: 1.5pt 5pt; text-align: left; vertical-align: top; }
+th { background: #eef7f3; }
+code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f2f4f7; padding: 0 2px; }
+mark { background: #fff1a8; }
+.logo { float: right; width: 120px; margin: -2pt 0 0 8pt; }
+</style></head><body><img class="logo" src="file:///C:/Users/Basel/Desktop/real-time-messaging-system/docs/brand/pulse-logo-light.svg" alt=""><h1>Pulse — Design Document</h1>
+<p><strong>CSEN 503 · Real-time client-server messaging</strong> · Team: <mark>[TO FILL: four names + IDs]</mark> · Repo: github.com/hooremadamin/real-time-messaging-system</p>
+<p><strong>What it is:</strong> phones on the same Wi-Fi open <code>http://&lt;laptop-IP&gt;:3000</code> and chat in real time (private and group chats) through one laptop server. Every message is acknowledged, survives airplane mode, and arrives exactly once, in either of two application-layer protocols.</p>
+<p><strong>Stack:</strong> TypeScript everywhere · Node.js + Express 5 + <code>ws</code> (server) · React 19 + Vite (phone app) · PostgreSQL 17 + Prisma 7 (storage) · JWT + bcrypt (login).</p>
+<h2>1. Design decisions per layer</h2>
+<p><strong>Application layer</strong> (details in §2)</p>
+<ul>
+<li>Two protocols over the same WebSocket: <strong>JSON</strong> (text frames) and <strong>custom binary</strong> (binary frames); chosen per phone.</li>
+<li>One shared module (<code>protocol/src/</code>) is used by both the server and the app, so both sides encode and decode identically.</li>
+<li>HTTP (REST, <code>/api</code>) for register, login, chat lists and history; WebSocket for live messages, acks, receipts and sync.</li>
+</ul>
+<p><strong>Transport layer</strong></p>
+<ul>
+<li><strong>TCP</strong> through WebSocket (an HTTP Upgrade handshake, then one long-lived full-duplex connection). TCP gives ordering and retransmission <em>while the connection lives</em>.</li>
+<li>TCP does <strong>not</strong> survive a dropped connection (airplane mode, Wi-Fi switch), so reliability is also handled in the application layer: ids, acks, retries, sync (§2.3).</li>
+<li><strong>Heartbeat:</strong> the server pings every 4 s and drops a client that missed the last ping, so a dead phone leaves within 8 s. The app also sends its own ping after 10 s of silence.</li>
+<li>The event-driven Node server never blocks on one client. Frames are capped at 1 MiB, and bad input gets an error, never a crash.</li>
+</ul>
+<p><strong>Network layer</strong></p>
+<ul>
+<li>IPv4 on the local network. The server listens on <code>0.0.0.0:3000</code> and prints its LAN IP; phones need no setup, just the URL.</li>
+<li>No NAT or internet needed: everything stays inside the Wi-Fi network (router or phone hotspot).</li>
+</ul>
+<p><strong>Link layer</strong></p>
+<ul>
+<li>Wi-Fi (802.11) between phones and laptop; the laptop may also be on Ethernet to the router. Measured near vs. far from the access point in §4.</li>
+</ul>
+<h2>2. Application-layer protocols</h2>
+<h3>2.1 Message model (shared by both)</h3>
+<ul>
+<li>Every message has a <strong>header</strong> (version, type, message UUID, timestamp) and a <strong>body</strong> for its type.</li>
+<li>9 types: <code>hello</code> / <code>hello_ok</code> (login + protocol choice), <code>chat</code>, <code>ack</code>, <code>delivered</code>, <code>sync_done</code>, <code>ping</code> / <code>pong</code>, <code>error</code>.</li>
+<li>One validation step for both protocols, so they accept exactly the same messages. Bad frames get an <code>error</code> naming the message id.</li>
+</ul>
+<h3>2.2 The two protocols</h3>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Protocol 1: JSON</th>
+<th>Protocol 2: custom binary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frame</td>
+<td>WebSocket <strong>text</strong> frame, one JSON object</td>
+<td>WebSocket <strong>binary</strong> frame, big-endian</td>
+</tr>
+<tr>
+<td>Header</td>
+<td>field names + values as text (≈ 84 B)</td>
+<td>fixed <strong>27 B</strong>: version u8, type u8, flags u8, UUID 16 B, time u64</td>
+</tr>
+<tr>
+<td>Body</td>
+<td><code>"conversationId":7,"text":"hi"</code></td>
+<td>fields in fixed order: u32 ids, u16 length + UTF-8 text</td>
+</tr>
+<tr>
+<td>UUID</td>
+<td>36 characters</td>
+<td>16 raw bytes</td>
+</tr>
+<tr>
+<td>Strengths</td>
+<td>readable, native in browsers, easy to extend</td>
+<td>compact (no field names)</td>
+</tr>
+<tr>
+<td>Weaknesses</td>
+<td>larger; repeats names in every message</td>
+<td>needs a decoder; layout changes need a new version</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Choosing a protocol:</strong> the frame kind of a phone's <code>hello</code> decides (text = JSON, binary = custom). A new <code>hello</code> switches it. The user picks it in Settings → <em>Message format</em>.</li>
+<li><strong>Interoperability:</strong> the server decodes into the shared model and <strong>re-encodes per recipient</strong>, so a JSON phone and a binary phone chat normally. A frame in the wrong protocol gets <code>WRONG_PROTOCOL</code>.</li>
+<li><strong>Encapsulation:</strong> special characters (quotes, braces, <code>|</code>, <code>\</code>, newlines, Arabic, emoji) are carried exactly: JSON escaping in Protocol 1, length-prefixed UTF-8 in Protocol 2. Tested.</li>
+</ul>
+<h3>2.3 Reliability: no loss, no duplicates</h3>
+<ul>
+<li><strong>Message ids:</strong> the sending phone makes a UUID per message and keeps it in an outbox (survives closing the app).</li>
+<li><strong>Ack after storage:</strong> the server stores the message <strong>first</strong>, then sends <code>ack</code> with its sequence number (<code>seq</code>). No ack, no "Sent".</li>
+<li><strong>Retries:</strong> no ack within 3 s → the phone reconnects and resends with the <strong>same id</strong>. After 5 tries: "Not sent" + Retry (never silently lost).</li>
+<li><strong>Duplicates:</strong> the database has a unique key on (sender, message id). A resend is acked again but not stored or forwarded twice. The phone also ignores ids/seqs it already shows.</li>
+<li><strong>Offline sync:</strong> <code>hello</code> carries <code>since</code> (the highest <code>seq</code> the phone has). The server replays everything newer in order, then <code>sync_done</code>.</li>
+<li><strong>Receipts:</strong> the receiving phone sends <code>delivered</code> (cumulative up to a <code>seq</code>); the sender sees "Delivered" / "Delivered to 2 of 3".</li>
+<li><strong>Order:</strong> the server handles messages one at a time per server, so every phone receives a conversation in <code>seq</code> order.</li>
+</ul>
+<h2>3. Additional functionality</h2>
+<p><strong>Feature 1: Registration, login and stored history</strong></p>
+<ul>
+<li>Register / log in over HTTP. Passwords hashed with <strong>bcrypt</strong> (10 rounds); the server returns a <strong>JWT</strong> (7 days) that the phone sends in its <code>hello</code>.</li>
+<li>Every message is stored in <strong>PostgreSQL</strong> before it is acked; history and delivery state survive a server restart and are loaded on any device.</li>
+<li>Tables: <code>users</code>, <code>conversations</code> (DIRECT / GROUP), <code>conversation_members</code> (role, delivered/read cursors), <code>messages</code> (global increasing id = <code>seq</code>).</li>
+</ul>
+<p><strong>Feature 2: Group chat</strong></p>
+<ul>
+<li>Create a group (3+ people); join, leave, add and remove members. The server checks <strong>membership</strong> on every message (<code>NOT_MEMBER</code> otherwise); the sender is taken from the login, never from the message.</li>
+<li>One message is stored once and fanned out to every member's devices, each in its own protocol. A member who was offline catches up exactly once through the sync.</li>
+</ul>
+<p><strong>Also:</strong> live server dashboard (<code>/dashboard</code>): online users, connections, frames/s, latency, messages <strong>waiting for delivery</strong>, <strong>duplicates ignored</strong>. App in English and Arabic (right-to-left), works on phones.</p>
+<h2>4. Performance evaluation</h2>
+<p><strong>Setup:</strong> <mark>[TO FILL: laptop model running the server; second device; router or hotspot; 2.4/5 GHz; distances; date]</mark>. Each result: <strong>10 runs × 200 messages</strong>, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.</p>
+<p><strong>Metric 1: Protocol comparison (JSON vs custom), 64-character message, 1 receiver</strong></p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>JSON</th>
+<th>Custom</th>
+<th>Difference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Chat frame sent</td>
+<td>177 B</td>
+<td>97 B</td>
+<td>−45 %</td>
+</tr>
+<tr>
+<td>All bytes per delivered message</td>
+<td>756 B</td>
+<td>323 B</td>
+<td>−57 %</td>
+</tr>
+<tr>
+<td>Latency, loopback</td>
+<td>0.065 ± 0.004 ms</td>
+<td>0.072 ± 0.003 ms</td>
+<td>+11 %</td>
+</tr>
+<tr>
+<td>Latency, Wi-Fi near</td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+</tr>
+<tr>
+<td>Throughput, Wi-Fi near</td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Custom is always smaller: a fixed 80 B less per chat, 67–71 % less for acks, receipts and pings.</li>
+<li>On loopback JSON is faster: the engine's native <code>JSON.stringify</code> encodes 9.4× faster than our JavaScript binary encoder. On Wi-Fi, <mark>[TO FILL: does the smaller size win once airtime counts?]</mark>.</li>
+</ul>
+<p><strong>Metric 2: Network conditions (near vs far from the access point)</strong></p>
+<table>
+<thead>
+<tr>
+<th>Distance to access point</th>
+<th>Latency (ms)</th>
+<th>p95 (ms)</th>
+<th>Throughput (msg/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Near: <mark>[_ m]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+</tr>
+<tr>
+<td>Far: <mark>[_ m, walls]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Metric 3: Additional functionality, storing in the database vs memory only</strong> (needed: one comparison for the extra feature)</p>
+<table>
+<thead>
+<tr>
+<th>Storage</th>
+<th>Latency (ms)</th>
+<th>Throughput (msg/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Memory only (<code>STORAGE=memory</code>)</td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+</tr>
+<tr>
+<td>PostgreSQL (message saved before ack)</td>
+<td><mark>[TO FILL]</mark></td>
+<td><mark>[TO FILL]</mark></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Also measured on loopback, private vs group: 3 receivers raise latency ≈ 2.9× and halve throughput for both protocols.</li>
+</ul>
+<p><strong>Commands:</strong> <code>npm --prefix server run bench -- --url ws://&lt;laptop-IP&gt;:3000 --runs 10 --label wifi-near</code> (and <code>wifi-far</code>). Full method and raw data: <code>docs/performance-results.md</code>, <code>server/bench-results/</code>.</p>
+<h2>5. Repository map and testing</h2>
+<ul>
+<li><code>protocol/</code> both protocols + <code>ChatClient</code> (P2) · <code>server/</code> WebSocket server, routing, heartbeat, dashboard (P1) · <code>client/</code> React app (P3) · <code>backend/</code> database, login, groups API (P4) · <code>docs/</code> protocols, performance, design.</li>
+<li><strong>Tests:</strong> server 145 (no loss / no duplicates in airplane mode, both protocols, special characters, disconnects), client 29, database smoke test 16 checks. Run with <code>npm test</code> in each folder.</li>
+</ul></body></html>
