@@ -77,7 +77,7 @@
 **Also:** live server dashboard (`/dashboard`): online users, connections, frames/s, latency, messages **waiting for delivery**, **duplicates ignored**. App in English and Arabic (right-to-left), works on phones.
 
 ## 4. Performance evaluation
-**Setup:** server on ⟦TO FILL: laptop model⟧; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metrics 2 and 3 use JSON, 64 characters; Metric 3 runs on the desktop alone. Each result: **10 runs × 200 messages**, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.
+**Setup:** server on a Lenovo Legion 5 Pro laptop (Ryzen 7 5800H, Realtek RTL8852AE Wi-Fi 6, Node.js 26), the same laptop used in the demo; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metrics 2 and 3 use JSON, 64 characters; Metric 3 runs on the desktop alone. Each result: **10 runs × 200 messages**, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.
 
 **Metric 1: Protocol comparison (JSON vs custom), 64-character message, 1 receiver**
 

@@ -120,7 +120,7 @@ td strong { color: #b45309; }
 </ul>
 <p><strong>Also:</strong> live server dashboard (<code>/dashboard</code>): online users, connections, frames/s, latency, messages <strong>waiting for delivery</strong>, <strong>duplicates ignored</strong>. App in English and Arabic (right-to-left), works on phones.</p>
 <h2>4. Performance evaluation</h2>
-<p><strong>Setup:</strong> server on <mark>[TO FILL: laptop model]</mark>; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metrics 2 and 3 use JSON, 64 characters; Metric 3 runs on the desktop alone. Each result: <strong>10 runs × 200 messages</strong>, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.</p>
+<p><strong>Setup:</strong> server on a Lenovo Legion 5 Pro laptop (Ryzen 7 5800H, Realtek RTL8852AE Wi-Fi 6, Node.js 26), the same laptop used in the demo; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metrics 2 and 3 use JSON, 64 characters; Metric 3 runs on the desktop alone. Each result: <strong>10 runs × 200 messages</strong>, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.</p>
 <p><strong>Metric 1: Protocol comparison (JSON vs custom), 64-character message, 1 receiver</strong></p>
 <table>
 <thead>
