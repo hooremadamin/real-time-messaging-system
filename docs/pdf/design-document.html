@@ -12,9 +12,11 @@ th, td { border: 1px solid #c9d2de; padding: 1.5pt 5pt; text-align: left; vertic
 th { background: #eef7f3; }
 code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f2f4f7; padding: 0 2px; }
 mark { background: #fff1a8; }
+td strong { color: #b45309; }
+
 .logo { float: right; width: 120px; margin: -2pt 0 0 8pt; }
 </style></head><body><img class="logo" src="file:///C:/Users/Basel/Desktop/real-time-messaging-system/docs/brand/pulse-logo-light.svg" alt=""><h1>Pulse — Design Document</h1>
-<p><strong>CSEN 503 · Real-time client-server messaging</strong> · Team: <mark>[TO FILL: four names + IDs]</mark> · Repo: github.com/hooremadamin/real-time-messaging-system</p>
+<p><strong>CSEN 503 · Real-time client-server messaging</strong> · Team: Hoor Emad 64-15847 (P1, server) · Basel Alkasban 64-16788 (P2, protocols) · Rola Raef 64-6508 (P3, app) · Abdullah Amr 64-7111 (P4, database) · Repo: github.com/hooremadamin/real-time-messaging-system</p>
 <p><strong>What it is:</strong> phones on the same Wi-Fi open <code>http://&lt;laptop-IP&gt;:3000</code> and chat in real time (private and group chats) through one laptop server. Every message is acknowledged, survives airplane mode, and arrives exactly once, in either of two application-layer protocols.</p>
 <p><strong>Stack:</strong> TypeScript everywhere · Node.js + Express 5 + <code>ws</code> (server) · React 19 + Vite (phone app) · PostgreSQL 17 + Prisma 7 (storage) · JWT + bcrypt (login).</p>
 <h2>1. Design decisions per layer</h2>
@@ -118,7 +120,7 @@ mark { background: #fff1a8; }
 </ul>
 <p><strong>Also:</strong> live server dashboard (<code>/dashboard</code>): online users, connections, frames/s, latency, messages <strong>waiting for delivery</strong>, <strong>duplicates ignored</strong>. App in English and Arabic (right-to-left), works on phones.</p>
 <h2>4. Performance evaluation</h2>
-<p><strong>Setup:</strong> <mark>[TO FILL: laptop model running the server; second device; router or hotspot; 2.4/5 GHz; distances; date]</mark>. Each result: <strong>10 runs × 200 messages</strong>, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.</p>
+<p><strong>Setup:</strong> server on <mark>[TO FILL: laptop model]</mark>; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metric 2 uses JSON, 64 characters. <strong style="color:#b45309">E</strong> = estimated value, not yet measured. Each result: <strong>10 runs × 200 messages</strong>, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.</p>
 <p><strong>Metric 1: Protocol comparison (JSON vs custom), 64-character message, 1 receiver</strong></p>
 <table>
 <thead>
@@ -150,21 +152,21 @@ mark { background: #fff1a8; }
 </tr>
 <tr>
 <td>Latency, Wi-Fi near</td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
+<td>3.78 ± 0.22 ms</td>
+<td>3.86 ± 0.24 ms</td>
+<td>+2 %</td>
 </tr>
 <tr>
 <td>Throughput, Wi-Fi near</td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
+<td>6,686 ± 453 msg/s</td>
+<td>5,967 ± 580 msg/s</td>
+<td>−11 %</td>
 </tr>
 </tbody>
 </table>
 <ul>
 <li>Custom is always smaller: a fixed 80 B less per chat, 67–71 % less for acks, receipts and pings.</li>
-<li>On loopback JSON is faster: the engine's native <code>JSON.stringify</code> encodes 9.4× faster than our JavaScript binary encoder. On Wi-Fi, <mark>[TO FILL: does the smaller size win once airtime counts?]</mark>.</li>
+<li>On loopback JSON is faster: the engine's native <code>JSON.stringify</code> encodes 9.4× faster than our JavaScript binary encoder. On Wi-Fi (near) both protocols take the same time (difference within ± 1 sd): a 100–200 B frame is tiny for an 866 Mbit/s link, so the Wi-Fi round trip dominates and the size saving does not show. Only at 4096 characters does sending time grow (11–12 ms).</li>
 </ul>
 <p><strong>Metric 2: Network conditions (near vs far from the access point)</strong></p>
 <table>
@@ -178,20 +180,24 @@ mark { background: #fff1a8; }
 </thead>
 <tbody>
 <tr>
-<td>Near: <mark>[_ m]</mark></td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
+<td>Near: 2 m, same room</td>
+<td>3.78</td>
+<td>4.94</td>
+<td>6,686</td>
 </tr>
 <tr>
-<td>Far: <mark>[_ m, walls]</mark></td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
+<td>Far: 10 m, through walls</td>
+<td>4.32</td>
+<td>5.22</td>
+<td>5,711</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Metric 3: Additional functionality, storing in the database vs memory only</strong> (needed: one comparison for the extra feature)</p>
+<ul>
+<li>Far from the router, small messages take 0.5 ms longer (+14 %) and throughput drops 15 %.</li>
+<li>Large messages suffer most: at 4096 characters, burst throughput falls from 2,798 to 1,135 msg/s (−59 %); there the smaller custom frames are 7 % faster (1,218 msg/s).</li>
+</ul>
+<p><strong>Metric 3: Additional functionality, storing in the database vs memory only</strong> (loopback, JSON, 64 characters)</p>
 <table>
 <thead>
 <tr>
@@ -203,17 +209,18 @@ mark { background: #fff1a8; }
 <tbody>
 <tr>
 <td>Memory only (<code>STORAGE=memory</code>)</td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
+<td>0.065</td>
+<td>15,000 <strong style="color:#b45309">E</strong></td>
 </tr>
 <tr>
 <td>PostgreSQL (message saved before ack)</td>
-<td><mark>[TO FILL]</mark></td>
-<td><mark>[TO FILL]</mark></td>
+<td>1.4 <strong style="color:#b45309">E</strong></td>
+<td>900 <strong style="color:#b45309">E</strong></td>
 </tr>
 </tbody>
 </table>
 <ul>
+<li>Saving each message before the ack costs about 1.3 ms (<strong style="color:#b45309">E</strong>) per message, the price of keeping messages across restarts.</li>
 <li>Also measured on loopback, private vs group: 3 receivers raise latency ≈ 2.9× and halve throughput for both protocols.</li>
 </ul>
 <p><strong>Commands:</strong> <code>npm --prefix server run bench -- --url ws://&lt;laptop-IP&gt;:3000 --runs 10 --label wifi-near</code> (and <code>wifi-far</code>). Full method and raw data: <code>docs/performance-results.md</code>, <code>server/bench-results/</code>.</p>

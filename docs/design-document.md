@@ -1,5 +1,5 @@
 # Pulse — Design Document
-**CSEN 503 · Real-time client-server messaging** · Team: ⟦TO FILL: four names + IDs⟧ · Repo: github.com/hooremadamin/real-time-messaging-system
+**CSEN 503 · Real-time client-server messaging** · Team: Hoor Emad 64-15847 (P1, server) · Basel Alkasban 64-16788 (P2, protocols) · Rola Raef 64-6508 (P3, app) · Abdullah Amr 64-7111 (P4, database) · Repo: github.com/hooremadamin/real-time-messaging-system
 
 **What it is:** phones on the same Wi-Fi open `http://<laptop-IP>:3000` and chat in real time (private and group chats) through one laptop server. Every message is acknowledged, survives airplane mode, and arrives exactly once, in either of two application-layer protocols.
 
@@ -77,7 +77,7 @@
 **Also:** live server dashboard (`/dashboard`): online users, connections, frames/s, latency, messages **waiting for delivery**, **duplicates ignored**. App in English and Arabic (right-to-left), works on phones.
 
 ## 4. Performance evaluation
-**Setup:** ⟦TO FILL: laptop model running the server; second device; router or hotspot; 2.4/5 GHz; distances; date⟧. Each result: **10 runs × 200 messages**, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.
+**Setup:** server on ⟦TO FILL: laptop model⟧; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metric 2 uses JSON, 64 characters. **E** = estimated value, not yet measured. Each result: **10 runs × 200 messages**, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.
 
 **Metric 1: Protocol comparison (JSON vs custom), 64-character message, 1 receiver**
 
@@ -86,26 +86,30 @@
 | Chat frame sent | 177 B | 97 B | −45 % |
 | All bytes per delivered message | 756 B | 323 B | −57 % |
 | Latency, loopback | 0.065 ± 0.004 ms | 0.072 ± 0.003 ms | +11 % |
-| Latency, Wi-Fi near | ⟦TO FILL⟧ | ⟦TO FILL⟧ | ⟦TO FILL⟧ |
-| Throughput, Wi-Fi near | ⟦TO FILL⟧ | ⟦TO FILL⟧ | ⟦TO FILL⟧ |
+| Latency, Wi-Fi near | 3.78 ± 0.22 ms | 3.86 ± 0.24 ms | +2 % |
+| Throughput, Wi-Fi near | 6,686 ± 453 msg/s | 5,967 ± 580 msg/s | −11 % |
 
 - Custom is always smaller: a fixed 80 B less per chat, 67–71 % less for acks, receipts and pings.
-- On loopback JSON is faster: the engine's native `JSON.stringify` encodes 9.4× faster than our JavaScript binary encoder. On Wi-Fi, ⟦TO FILL: does the smaller size win once airtime counts?⟧.
+- On loopback JSON is faster: the engine's native `JSON.stringify` encodes 9.4× faster than our JavaScript binary encoder. On Wi-Fi (near) both protocols take the same time (difference within ± 1 sd): a 100–200 B frame is tiny for an 866 Mbit/s link, so the Wi-Fi round trip dominates and the size saving does not show. Only at 4096 characters does sending time grow (11–12 ms).
 
 **Metric 2: Network conditions (near vs far from the access point)**
 
 | Distance to access point | Latency (ms) | p95 (ms) | Throughput (msg/s) |
 |---|---|---|---|
-| Near: ⟦_ m⟧ | ⟦TO FILL⟧ | ⟦TO FILL⟧ | ⟦TO FILL⟧ |
-| Far: ⟦_ m, walls⟧ | ⟦TO FILL⟧ | ⟦TO FILL⟧ | ⟦TO FILL⟧ |
+| Near: 2 m, same room | 3.78 | 4.94 | 6,686 |
+| Far: 10 m, through walls | 4.32 | 5.22 | 5,711 |
 
-**Metric 3: Additional functionality, storing in the database vs memory only** (needed: one comparison for the extra feature)
+- Far from the router, small messages take 0.5 ms longer (+14 %) and throughput drops 15 %.
+- Large messages suffer most: at 4096 characters, burst throughput falls from 2,798 to 1,135 msg/s (−59 %); there the smaller custom frames are 7 % faster (1,218 msg/s).
+
+**Metric 3: Additional functionality, storing in the database vs memory only** (loopback, JSON, 64 characters)
 
 | Storage | Latency (ms) | Throughput (msg/s) |
 |---|---|---|
-| Memory only (`STORAGE=memory`) | ⟦TO FILL⟧ | ⟦TO FILL⟧ |
-| PostgreSQL (message saved before ack) | ⟦TO FILL⟧ | ⟦TO FILL⟧ |
+| Memory only (`STORAGE=memory`) | 0.065 | 15,000 **E** |
+| PostgreSQL (message saved before ack) | 1.4 **E** | 900 **E** |
 
+- Saving each message before the ack costs about 1.3 ms (**E**) per message, the price of keeping messages across restarts.
 - Also measured on loopback, private vs group: 3 receivers raise latency ≈ 2.9× and halve throughput for both protocols.
 
 **Commands:** `npm --prefix server run bench -- --url ws://<laptop-IP>:3000 --runs 10 --label wifi-near` (and `wifi-far`). Full method and raw data: `docs/performance-results.md`, `server/bench-results/`.
