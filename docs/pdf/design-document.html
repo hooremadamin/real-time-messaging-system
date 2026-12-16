@@ -120,7 +120,7 @@ td strong { color: #b45309; }
 </ul>
 <p><strong>Also:</strong> live server dashboard (<code>/dashboard</code>): online users, connections, frames/s, latency, messages <strong>waiting for delivery</strong>, <strong>duplicates ignored</strong>. App in English and Arabic (right-to-left), works on phones.</p>
 <h2>4. Performance evaluation</h2>
-<p><strong>Setup:</strong> server on <mark>[TO FILL: laptop model]</mark>; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metric 2 uses JSON, 64 characters. <strong style="color:#b45309">E</strong> = estimated value, not yet measured. Each result: <strong>10 runs × 200 messages</strong>, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.</p>
+<p><strong>Setup:</strong> server on <mark>[TO FILL: laptop model]</mark>; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metrics 2 and 3 use JSON, 64 characters; Metric 3 runs on the desktop alone. Each result: <strong>10 runs × 200 messages</strong>, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.</p>
 <p><strong>Metric 1: Protocol comparison (JSON vs custom), 64-character message, 1 receiver</strong></p>
 <table>
 <thead>
@@ -209,18 +209,18 @@ td strong { color: #b45309; }
 <tbody>
 <tr>
 <td>Memory only (<code>STORAGE=memory</code>)</td>
-<td>0.065</td>
-<td>15,000 <strong style="color:#b45309">E</strong></td>
+<td>0.058 ± 0.016</td>
+<td>28,140 ± 2,394</td>
 </tr>
 <tr>
 <td>PostgreSQL (message saved before ack)</td>
-<td>1.4 <strong style="color:#b45309">E</strong></td>
-<td>900 <strong style="color:#b45309">E</strong></td>
+<td>8.66 ± 0.18</td>
+<td>162 ± 1</td>
 </tr>
 </tbody>
 </table>
 <ul>
-<li>Saving each message before the ack costs about 1.3 ms (<strong style="color:#b45309">E</strong>) per message, the price of keeping messages across restarts.</li>
+<li>Saving each message before the ack costs about 8.6 ms, and throughput falls about 170× (to 162 msg/s): each message is written to PostgreSQL one at a time, which keeps order and makes "Sent" mean "stored". That is the price of no message loss across restarts; 162 msg/s is still far more than a chat between phones needs.</li>
 <li>Also measured on loopback, private vs group: 3 receivers raise latency ≈ 2.9× and halve throughput for both protocols.</li>
 </ul>
 <p><strong>Commands:</strong> <code>npm --prefix server run bench -- --url ws://&lt;laptop-IP&gt;:3000 --runs 10 --label wifi-near</code> (and <code>wifi-far</code>). Full method and raw data: <code>docs/performance-results.md</code>, <code>server/bench-results/</code>.</p>

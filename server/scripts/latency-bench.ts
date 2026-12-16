@@ -19,6 +19,9 @@
  *   --warmup 20                     unmeasured messages sent once per configuration first
  *   --arabic                        Arabic text instead of ASCII, so the cost of multi-byte
  *                                   UTF-8 characters shows (same character count, more bytes)
+ *   --login alice,bob               log in as these two real accounts (database mode): the first
+ *   --password <password>           sends, the second receives, in their direct chat (opened if
+ *                                   needed). Only with --receivers 1.
  *   --token-for 2=<token>           login token of a user (repeat the flag per user)
  *   --tokens '{"1":"..","2":".."}'  all tokens at once as JSON
  *                                   (default: the dev tokens "dev-1".."dev-4"; use these flags
@@ -393,6 +396,35 @@ function measureRun({ codec, conversationId, sender, receivers, texts, mode, tim
 
 const tokenFor = (opts: LatencyBenchOptions, userId: number) => opts.tokens[userId] ?? devToken(userId);
 
+/**
+ * Database mode: logs in as two real accounts over HTTP, opens their direct chat and
+ * makes the 1-receiver setup use them (sender = first, receiver = second).
+ */
+export async function useRealUsers(opts: LatencyBenchOptions, usernames: string[], password: string): Promise<void> {
+  if (usernames.length !== 2) throw new Error("--login needs exactly two usernames, e.g. --login alice,bob");
+  if (opts.receivers.some((r) => r !== 1)) throw new Error("--login works with --receivers 1 only");
+  const base = opts.url.replace(/^ws(s?):/, "http$1:").replace(/\/ws\/?$/, "").replace(/\/$/, "");
+  const post = async (pathName: string, body: unknown, token?: string) => {
+    const res = await fetch(`${base}${pathName}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`${pathName} answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return res.json() as Promise<any>;
+  };
+  const logins = [];
+  for (const username of usernames) {
+    const r = await post("/api/auth/login", { username, password });
+    logins.push({ id: Number(r.user.id), token: String(r.token) });
+  }
+  const [sender, receiver] = logins as [{ id: number; token: string }, { id: number; token: string }];
+  const chat = await post("/api/conversations/direct", { userId: receiver.id }, sender.token);
+  SETUPS[1] = { conversationId: Number(chat.conversation.id), sender: sender.id, receivers: [receiver.id] };
+  opts.tokens[sender.id] = sender.token;
+  opts.tokens[receiver.id] = receiver.token;
+}
+
 /** Runs one configuration: opens the sockets, warms up, does `runs` measured runs, closes the sockets. */
 export async function runConfig(
   opts: LatencyBenchOptions,
@@ -611,7 +643,12 @@ export const fileSafe = (label: string) => label.replace(/[^A-Za-z0-9._-]+/g, "-
 
 async function main() {
   const flags = readFlags(process.argv.slice(2), ["arabic"]);
-  const opts: LatencyBenchOptions = { ...defaultLatencyOptions, ...parseLatencyFlags(flags) };
+  const opts: LatencyBenchOptions = { ...defaultLatencyOptions, ...parseLatencyFlags(flags, ["login", "password"]) };
+  const loginNames = flags.get("login")?.at(-1);
+  if (loginNames) {
+    await useRealUsers(opts, loginNames.split(","), flags.get("password")?.at(-1) ?? "");
+    console.log(`Logged in as ${loginNames} (database mode), chat ${SETUPS[1].conversationId}`);
+  }
   const outDir = path.resolve(flags.get("out")?.at(-1) ?? RESULTS_DIR);
 
   console.log(

@@ -77,7 +77,7 @@
 **Also:** live server dashboard (`/dashboard`): online users, connections, frames/s, latency, messages **waiting for delivery**, **duplicates ignored**. App in English and Arabic (right-to-left), works on phones.
 
 ## 4. Performance evaluation
-**Setup:** server on ⟦TO FILL: laptop model⟧; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metric 2 uses JSON, 64 characters. **E** = estimated value, not yet measured. Each result: **10 runs × 200 messages**, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.
+**Setup:** server on ⟦TO FILL: laptop model⟧; speed test run from a second computer (ASUS desktop, Ryzen 7 7700X, Wi-Fi 6E card); home Wi-Fi router, 5 GHz; near = 2 m in the same room, far = 10 m through walls; measured 16 Dec 2026. Metrics 2 and 3 use JSON, 64 characters; Metric 3 runs on the desktop alone. Each result: **10 runs × 200 messages**, mean ± standard deviation. Latency = send → every receiver decoded it (one clock, one process). Throughput = messages per second, all sent at once. Size = WebSocket payload bytes.
 
 **Metric 1: Protocol comparison (JSON vs custom), 64-character message, 1 receiver**
 
@@ -106,10 +106,10 @@
 
 | Storage | Latency (ms) | Throughput (msg/s) |
 |---|---|---|
-| Memory only (`STORAGE=memory`) | 0.065 | 15,000 **E** |
-| PostgreSQL (message saved before ack) | 1.4 **E** | 900 **E** |
+| Memory only (`STORAGE=memory`) | 0.058 ± 0.016 | 28,140 ± 2,394 |
+| PostgreSQL (message saved before ack) | 8.66 ± 0.18 | 162 ± 1 |
 
-- Saving each message before the ack costs about 1.3 ms (**E**) per message, the price of keeping messages across restarts.
+- Saving each message before the ack costs about 8.6 ms, and throughput falls about 170× (to 162 msg/s): each message is written to PostgreSQL one at a time, which keeps order and makes "Sent" mean "stored". That is the price of no message loss across restarts; 162 msg/s is still far more than a chat between phones needs.
 - Also measured on loopback, private vs group: 3 receivers raise latency ≈ 2.9× and halve throughput for both protocols.
 
 **Commands:** `npm --prefix server run bench -- --url ws://<laptop-IP>:3000 --runs 10 --label wifi-near` (and `wifi-far`). Full method and raw data: `docs/performance-results.md`, `server/bench-results/`.
